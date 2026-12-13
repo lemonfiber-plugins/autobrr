@@ -108,6 +108,8 @@ async fn the_decider_holds_no_real_key_and_no_way_to_sign_in_to_a_network() {
     assert_eq!(held.networks[0]["use_bouncer"], true);
     assert_eq!(held.networks[0]["bouncer_addr"], "127.0.0.1:9");
     assert!(!written.contains("operator_bot"));
+    assert!(!written.contains(super::testing::NETWORK_PASS));
+    assert!(!written.contains(super::testing::RSSKEY));
     assert_eq!(held.networks[0]["pass"], "");
     assert_eq!(held.networks[0]["auth"]["mechanism"], "NONE");
     assert_eq!(held.networks[0]["invite_command"], "");
@@ -358,6 +360,18 @@ async fn channels_are_answered_by_network_name_and_tracker() {
     assert_eq!(channels[0].last_line, None);
 }
 
+fn written(seconds: i64) -> String {
+    let days = seconds.div_euclid(86_400);
+    let (year, month, day) = super::instant::civil_from_days(days);
+    let into = seconds.rem_euclid(86_400);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        into / 3_600,
+        into / 60 % 60,
+        into % 60
+    )
+}
+
 fn released(id: i64, name: &str, filter: &str, filter_id: i64, status: &str, at: &str) -> Value {
     json!({
         "id": id, "name": name, "filter": filter, "filter_status": "FILTER_APPROVED",
@@ -373,17 +387,6 @@ fn released(id: i64, name: &str, filter: &str, filter_id: i64, status: &str, at:
 async fn filters_answer_their_cap_grabs_and_last_match_from_the_release_log() {
     let rig = Rig::new(&[]);
     let now = super::instant::now();
-    let written = |seconds: i64| {
-        let days = seconds.div_euclid(86_400);
-        let (year, month, day) = super::instant::civil_from_days(days);
-        let into = seconds.rem_euclid(86_400);
-        format!(
-            "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
-            into / 3_600,
-            into / 60 % 60,
-            into % 60
-        )
-    };
     let this_hour = now - now.rem_euclid(3_600);
     rig.pair.live.held().releases = vec![
         released(
@@ -436,7 +439,7 @@ async fn filters_answer_their_cap_grabs_and_last_match_from_the_release_log() {
         held[0].because,
         HeldBecause::Unanswered {
             destination: "to shows".to_owned(),
-            why: "qbit did not answer: Post \"http://qbittorrent:8080/api?…\": refused".to_owned(),
+            why: "qbit did not answer: Post \"http://qbittorrent:8080/…\": refused".to_owned(),
         }
     );
 }
@@ -704,7 +707,7 @@ async fn each_destination_handed_answers_whether_autobrr_signs_in_to_it() {
     assert_eq!(
         answered[0].credential,
         CredentialTaken::Refused {
-            why: "login failed: http://qbittorrent:8080/?… forbidden".to_owned()
+            why: "login failed: http://qbittorrent:8080/… forbidden".to_owned()
         }
     );
 }
@@ -723,6 +726,14 @@ async fn tracker_keys_are_written_into_the_indexer_and_never_said_back() {
     assert_eq!(
         rig.pair.live.held().networks[0]["invite_command"],
         "fake-invite"
+    );
+    assert_eq!(
+        rig.pair.live.held().indexers[0]["settings"]["rsskey"],
+        super::testing::RSSKEY
+    );
+    assert_eq!(
+        rig.pair.live.held().networks[0]["pass"],
+        super::testing::NETWORK_PASS
     );
     let puts = |rig: &Rig| {
         rig.pair
@@ -788,4 +799,159 @@ fn a_channel_is_named_in_a_path_without_its_hash_and_escaped() {
 async fn the_live_instance_answers_while_its_liveness_does() {
     let rig = Rig::new(&[]);
     assert!(rig.autobrr.answers().await);
+}
+
+#[tokio::test]
+async fn grabs_are_counted_across_every_page_of_the_release_log_the_window_reaches() {
+    let rig = Rig::new(&[]);
+    let now = super::instant::now();
+    let most = i64::try_from(super::released::PAGE).unwrap_or_default() + 100;
+    rig.pair.live.held().releases = (1..=most)
+        .rev()
+        .map(|id| released(id, FILM_RELEASE, "films", 1, "PUSH_APPROVED", &written(now)))
+        .collect();
+    let filters = rig.autobrr.filters().await.unwrap_or_default();
+    assert_eq!(i64::from(filters[0].grabs), most);
+    let pages = rig
+        .pair
+        .live
+        .asked()
+        .iter()
+        .filter(|(_, path, _)| path.starts_with("/api/release?"))
+        .count();
+    assert_eq!(pages, 2);
+}
+
+#[tokio::test]
+async fn no_line_is_last_matched_where_nothing_matched_or_its_line_is_gone() {
+    let rig = Rig::new(&[]);
+    rig.pair.live.held().releases.clear();
+    same!(rig.autobrr.last_matched().await, Ok(None));
+    rig.pair.live.held().releases = vec![released(
+        1,
+        "A Film No Channel Kept",
+        "films",
+        1,
+        "PUSH_APPROVED",
+        &written(super::instant::now()),
+    )];
+    same!(rig.autobrr.last_matched().await, Ok(None));
+}
+
+#[tokio::test]
+async fn a_live_configuration_that_cannot_be_held_at_info_is_refused() {
+    let rig = Rig::new(&[]);
+    let elsewhere = rig.live_directory.join("elsewhere.toml");
+    assert!(std::fs::write(&elsewhere, "logLevel = \"DEBUG\"\n").is_ok());
+    let config = rig.live_directory.join(super::level::CONFIG);
+    let _ = std::fs::remove_file(&config);
+    assert!(std::os::unix::fs::symlink(&elsewhere, &config).is_ok());
+    let refused = rig.autobrr.look().await;
+    assert!(
+        matches!(refused, Err(Failure::Refused { detail, .. }) if detail.contains("could not be held at INFO"))
+    );
+    assert_eq!(
+        std::fs::read_to_string(&elsewhere).ok().as_deref(),
+        Some("logLevel = \"DEBUG\"\n")
+    );
+}
+
+#[tokio::test]
+async fn a_tracker_the_decider_holds_no_network_for_is_refused() {
+    let rig = Rig::new(&[]);
+    films_catch_films(&rig);
+    rig.pair.live.held().networks.clear();
+    let refused = rig.autobrr.replay(&replayed(FILM, None)).await;
+    same!(
+        refused,
+        Err(Failure::Refused {
+            service: "autobrr-decider".to_owned(),
+            detail: "the decider holds no network IPTorrents announces on".to_owned(),
+        })
+    );
+}
+
+#[tokio::test]
+async fn a_decider_log_that_cannot_be_read_is_refused() {
+    let rig = Rig::new(&[]);
+    films_catch_films(&rig);
+    let log = rig.decider_directory.join("log");
+    let _ = std::fs::remove_dir_all(&log);
+    assert!(std::fs::create_dir_all(log.join("autobrr.log")).is_ok());
+    let refused = rig.autobrr.replay(&replayed(FILM, None)).await;
+    assert!(
+        matches!(refused, Err(Failure::Refused { detail, .. }) if detail.starts_with("its log could not be read"))
+    );
+}
+
+#[tokio::test]
+async fn what_cannot_be_kept_refuses_the_destinations_handed() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let rig = Rig::new(&[]);
+    let shut = std::fs::Permissions::from_mode(0o500);
+    assert!(std::fs::set_permissions(&rig.configuration, shut).is_ok());
+    let refused = rig
+        .autobrr
+        .use_destinations(&qbittorrent(false, a_password('k')))
+        .await;
+    let open = std::fs::Permissions::from_mode(0o700);
+    assert!(std::fs::set_permissions(&rig.configuration, open).is_ok());
+    assert!(
+        matches!(refused, Err(Failure::Refused { detail, .. }) if detail.starts_with("what the adapter keeps could not be kept"))
+    );
+}
+
+#[tokio::test]
+async fn a_sign_in_autobrr_refuses_without_saying_why_is_said_by_its_status() {
+    let rig = Rig::new(&[]);
+    assert!(rig
+        .autobrr
+        .use_destinations(&qbittorrent(false, a_password('k')))
+        .await
+        .is_ok());
+    rig.pair
+        .live
+        .held()
+        .refused_tests
+        .insert("qBittorrent".to_owned(), String::new());
+    let answered = rig.autobrr.destinations().await.unwrap_or_default();
+    assert_eq!(
+        answered[0].credential,
+        CredentialTaken::Refused {
+            why: "autobrr answered 500".to_owned()
+        }
+    );
+}
+
+#[tokio::test]
+async fn a_filter_the_adapter_cannot_read_is_refused_by_name() {
+    let rig = Rig::new(&[]);
+    films_catch_films(&rig);
+    rig.pair.live.held().filters[0]["priority"] = json!("first");
+    let refused = rig.autobrr.replay(&replayed(FILM, None)).await;
+    assert!(
+        matches!(refused, Err(Failure::Refused { detail, .. }) if detail.starts_with("its filter films is not read"))
+    );
+}
+
+async fn what_a_look_refuses(rig: &Rig) -> String {
+    match rig.autobrr.look().await {
+        Err(Failure::Refused { detail, .. }) => detail,
+        other => format!("{other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_tracker_key_for_a_setting_or_network_autobrr_does_not_hold_is_refused_by_name() {
+    let undeclared = Rig::new(&[("tracker_keys", "ipt.cookie=fake-secret")]);
+    assert_eq!(
+        what_a_look_refuses(&undeclared).await,
+        "the tracker keys name ipt.cookie, and its definition declares no setting cookie"
+    );
+    let unnetworked = Rig::new(&[("tracker_keys", "ipt.irc.nick=fake-secret")]);
+    unnetworked.pair.live.held().networks.clear();
+    assert_eq!(
+        what_a_look_refuses(&unnetworked).await,
+        "the tracker keys name ipt.irc.nick, and autobrr holds no IRC network for ipt"
+    );
 }

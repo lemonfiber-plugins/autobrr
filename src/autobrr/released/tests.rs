@@ -86,18 +86,29 @@ fn a_match_pushed_again_since_it_failed_is_no_longer_held() {
           "timestamp": "2026-12-13T20:00:00Z", "action_status": [
             { "status": "PUSH_APPROVED", "action": "a", "action_id": 7, "timestamp": "2026-12-13T20:05:00Z" },
             { "status": "PUSH_ERROR", "action": "a", "action_id": 7, "client": "qbit", "rejections": ["down"], "timestamp": "2026-12-13T20:00:00Z" },
-            { "status": "PUSH_ERROR", "action": "b", "action_id": 8, "client": "qbit", "filter": "f", "rejections": ["down"], "timestamp": "2026-12-13T20:00:00Z" }
+            { "status": "PUSH_ERROR", "action": "b", "action_id": 8, "client": "qbit", "rejections": ["down"], "timestamp": "2026-12-13T20:00:00Z" },
+            { "status": "PUSH_ERROR", "action": "c", "action_id": 9, "client": "qbit", "filter": "g", "rejections": ["full"], "timestamp": "2026-12-13T20:00:00Z" }
         ] }
     ]));
     assert_eq!(
         super::held(&held),
-        vec![HeldMatch {
-            filter: "f".to_owned(),
-            release: "r".to_owned(),
-            because: HeldBecause::Unanswered {
-                destination: "qbit".to_owned(),
-                why: "down".to_owned()
+        vec![
+            HeldMatch {
+                filter: "f".to_owned(),
+                release: "r".to_owned(),
+                because: HeldBecause::Unanswered {
+                    destination: "qbit".to_owned(),
+                    why: "down".to_owned()
+                },
             },
-        }]
+            HeldMatch {
+                filter: "g".to_owned(),
+                release: "r".to_owned(),
+                because: HeldBecause::Unanswered {
+                    destination: "qbit".to_owned(),
+                    why: "full".to_owned()
+                },
+            }
+        ]
     );
 }

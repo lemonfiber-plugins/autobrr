@@ -96,12 +96,6 @@ impl Api {
         }
     }
 
-    /// What a failure names this autobrr.
-    #[must_use]
-    pub fn service(&self) -> &'static str {
-        self.instance.service
-    }
-
     /// Whether it answers its liveness probe.
     pub async fn answers(&self) -> bool {
         self.sent(Method::Get, "/api/healthz/liveness", Vec::new(), None)
@@ -399,13 +393,7 @@ impl Api {
         if refuses(answer) {
             return self.unauthorised();
         }
-        let said = serde_json::from_str::<Value>(&answer.body)
-            .ok()
-            .and_then(|said| {
-                said.get("message")
-                    .and_then(Value::as_str)
-                    .map(super::scrub::scrubbed)
-            })
+        let said = super::scrub::message(&answer.body)
             .unwrap_or_else(|| format!("it answered {}", answer.status));
         self.refused(&said)
     }

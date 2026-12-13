@@ -33,7 +33,9 @@ says how the catalogue pins this repository and how lemonfiber carries it.
   tracker by its server, but with a stand-in nick, no password, account or invite
   command, and a bouncer on the decider's own loopback where nothing listens, so it
   connects nowhere. Every rehearsal is held inside the stack, publishing and reaching
-  nothing.
+  nothing, and every service on autobrr's image besides the live one is a rehearsal.
+- **Every autobrr runs as the operator's uid**, as the adapter does, so each reads the
+  owner-only files the adapter writes for it.
 - **The decider is signed in to with an account of its own**, which the adapter makes
   from the system's randomness and keeps owner-only in its configuration directory;
   nothing of the live instance's account reaches it.
@@ -43,8 +45,10 @@ says how the catalogue pins this repository and how lemonfiber carries it.
 - **No tracker key is said back.** The operator's tracker keys, the secret
   `tracker-keys`, are written into autobrr and never logged, echoed or named in a
   refusal by their value; a refusal names a line by its number, or an indexer and a
-  setting. Every reason and refusal the adapter passes on from autobrr has each
-  address's userinfo and query stripped.
+  setting. Every reason and refusal the adapter passes on from autobrr keeps each
+  address it quotes to its scheme and host, as a key travels in an address's userinfo,
+  query or path, and keeps a schemeless host and path, account and host, or name and
+  query to its host or name.
 - **lemonfiber touches only what it added.** A download client the operator added in
   autobrr is never replaced or removed; the adapter keeps, owner-only, the names of
   those it added.

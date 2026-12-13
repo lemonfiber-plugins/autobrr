@@ -1,6 +1,6 @@
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use lemonfiber_contract::adapter::about_path;
+use lemonfiber_contract::adapter::{about_path, ready_path};
 use tower::ServiceExt as _;
 
 use super::*;
@@ -42,6 +42,10 @@ async fn the_contract_is_answered_under_the_key_and_the_decider_is_heard_beside_
         .header("authorization", format!("Bearer {KEY}"))
         .body(Body::empty());
     assert_eq!(asked(keyed).await, StatusCode::OK);
+    let ready = Request::get(ready_path())
+        .header("authorization", format!("Bearer {KEY}"))
+        .body(Body::empty());
+    assert_eq!(asked(ready).await, StatusCode::OK);
     assert_eq!(
         asked(Request::get(about_path()).body(Body::empty())).await,
         StatusCode::UNAUTHORIZED

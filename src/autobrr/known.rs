@@ -60,16 +60,6 @@ pub fn trackers(indexers: &[Indexer]) -> Vec<Tracker> {
 }
 
 impl Tracker {
-    /// Whether it announces in `channel` on `network`.
-    #[must_use]
-    pub fn announces_in(&self, network: &Network, channel: &str) -> bool {
-        self.server.eq_ignore_ascii_case(&network.server)
-            && self
-                .channels
-                .iter()
-                .any(|announced| announced.name.eq_ignore_ascii_case(channel))
-    }
-
     /// Whether `named` names it, by its name or its identifier.
     #[must_use]
     pub fn named(&self, named: &str) -> bool {
@@ -85,16 +75,22 @@ impl Tracker {
     }
 }
 
-/// The tracker of `trackers` that announces in `channel` on `network`, or none.
+/// The tracker of `trackers` that announces in `channel` on `network`, and how it
+/// announces there, or none.
 #[must_use]
 pub fn announcing<'a>(
     trackers: &'a [Tracker],
     network: &Network,
     channel: &str,
-) -> Option<&'a Tracker> {
+) -> Option<(&'a Tracker, &'a Announced)> {
     trackers
         .iter()
-        .find(|tracker| tracker.announces_in(network, channel))
+        .filter(|tracker| tracker.server.eq_ignore_ascii_case(&network.server))
+        .find_map(|tracker| {
+            tracker
+                .channel(channel)
+                .map(|announced| (tracker, announced))
+        })
 }
 
 #[cfg(test)]

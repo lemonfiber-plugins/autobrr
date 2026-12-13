@@ -45,18 +45,17 @@ impl Kept {
         }
     }
 
-    /// What is kept, or nothing kept where none is, or it cannot be read as kept.
-    pub async fn read(&self) -> Held {
-        let Ok(name) = SharedName::new(FILE) else {
-            return Held::default();
-        };
-        self.directory
-            .read(&name)
-            .await
-            .ok()
-            .flatten()
+    /// What is kept, or nothing kept where none is, or what is there is not as kept.
+    ///
+    /// # Errors
+    ///
+    /// [`Unshared`] where it cannot be read.
+    pub async fn read(&self) -> Result<Held, Unshared> {
+        let name = SharedName::new(FILE)?;
+        let written = self.directory.read(&name).await?;
+        Ok(written
             .and_then(|written| serde_json::from_slice(&written).ok())
-            .unwrap_or_default()
+            .unwrap_or_default())
     }
 
     /// Keep `held`, replacing what was kept.

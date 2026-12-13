@@ -44,6 +44,12 @@ impl lemonfiber_ports::random::Random for Exhausted {
 /// The token the decider calls back with.
 pub const TOKEN: &str = "fake-decided-token";
 
+/// The operator's RSS key on `IPTorrents`, which no tracker key names.
+pub const RSSKEY: &str = "fake-operator-rsskey";
+
+/// The password the operator's IRC network signs in with.
+pub const NETWORK_PASS: &str = "fake-network-pass";
+
 /// The key a tracker's indexer holds, a fake that must never be said back.
 pub const PASSKEY: &str = "fake-passkey-never-said";
 
@@ -171,15 +177,13 @@ impl Simulated {
     }
 
     fn logged(&self, entry: &Value) {
+        use std::io::Write as _;
         if let Some(log) = &self.log {
-            use std::io::Write as _;
-            if let Ok(mut file) = std::fs::OpenOptions::new()
+            let opened = std::fs::OpenOptions::new()
                 .create(true)
                 .append(true)
-                .open(log)
-            {
-                let _ = writeln!(file, "{entry}");
-            }
+                .open(log);
+            let _ = opened.and_then(|mut file| writeln!(file, "{entry}"));
         }
     }
 
@@ -263,7 +267,7 @@ impl Simulated {
             (Method::Get, ["indexer", id]) => found(&state.indexers, id),
             (Method::Post, ["indexer"]) => made(&mut state, |state| &mut state.indexers, body),
             (Method::Put, ["indexer", id]) => {
-                replaced(&mut state, |state| &mut state.indexers, id, body)
+                replaced(&mut state, |state| &mut state.indexers, id, &body)
             }
             (Method::Delete, ["indexer", id]) => {
                 removed(&mut state, |state| &mut state.indexers, id)
@@ -272,7 +276,7 @@ impl Simulated {
             (Method::Get, ["irc", "network", id]) => found(&state.networks, id),
             (Method::Post, ["irc"]) => made(&mut state, |state| &mut state.networks, body),
             (Method::Put, ["irc", "network", id]) => {
-                replaced(&mut state, |state| &mut state.networks, id, body)
+                replaced(&mut state, |state| &mut state.networks, id, &body)
             }
             (Method::Delete, ["irc", "network", id]) => {
                 removed(&mut state, |state| &mut state.networks, id)
@@ -281,11 +285,7 @@ impl Simulated {
                 200,
                 &Value::Array(state.history.get(*channel).cloned().unwrap_or_default()).to_string(),
             ),
-            (Method::Post, ["irc", "network", id, "channel", _, "announce", "process"]) => {
-                let held = state.networks.iter().any(|network| is(network, id));
-                if !held {
-                    return text(404, "");
-                }
+            (Method::Post, ["irc", "network", _, "channel", _, "announce", "process"]) => {
                 let filters = state.filters.clone();
                 drop(state);
                 self.decide(body["msg"].as_str().unwrap_or_default(), &filters);
@@ -307,7 +307,7 @@ impl Simulated {
                 made(&mut state, |state| &mut state.filters, kept)
             }
             (Method::Put, ["filters", id]) => {
-                replaced(&mut state, |state| &mut state.filters, id, body)
+                replaced(&mut state, |state| &mut state.filters, id, &body)
             }
             (Method::Delete, ["filters", id]) => {
                 removed(&mut state, |state| &mut state.filters, id)
@@ -325,7 +325,7 @@ impl Simulated {
             }
             (Method::Put, ["downloaders"]) => {
                 let id = body["id"].to_string();
-                replaced(&mut state, |state| &mut state.downloaders, &id, body)
+                replaced(&mut state, |state| &mut state.downloaders, &id, &body)
             }
             (Method::Delete, ["downloaders", id]) => {
                 removed(&mut state, |state| &mut state.downloaders, id)
@@ -414,12 +414,10 @@ impl Simulated {
     }
 
     fn called(&self, hook: &str) {
-        let Some(rest) = hook.strip_prefix(&format!("{REACHED_AT}{PATH}/")) else {
-            return;
-        };
-        let Some((token, place)) = rest.split_once('/') else {
-            return;
-        };
+        let called = hook.strip_prefix(&format!("{REACHED_AT}{PATH}/"));
+        let (token, place) = called
+            .and_then(|rest| rest.split_once('/'))
+            .unwrap_or_default();
         let decided = self
             .decided
             .lock()
@@ -492,10 +490,8 @@ fn listed(indexers: &[Value]) -> Value {
 }
 
 fn found(held: &[Value], id: &str) -> Response {
-    held.iter().find(|one| is(one, id)).map_or_else(
-        || text(404, ""),
-        |one| text(200, &redacted(std::slice::from_ref(one))[0].to_string()),
-    )
+    let one: Vec<Value> = held.iter().filter(|one| is(one, id)).cloned().collect();
+    text(200, &redacted(&one)[0].to_string())
 }
 
 type Field = fn(&mut State) -> &mut Vec<Value>;
@@ -507,18 +503,14 @@ fn made(state: &mut State, field: Field, mut body: Value) -> Response {
     text(201, &body.to_string())
 }
 
-fn replaced(state: &mut State, field: Field, id: &str, body: Value) -> Response {
-    let held = field(state);
-    match held.iter_mut().find(|one| is(one, id)) {
-        Some(one) => {
-            let mut kept = body;
-            unredacted(&mut kept, one);
-            kept["id"] = one["id"].clone();
-            *one = kept;
-            text(200, "")
-        }
-        None => text(404, ""),
+fn replaced(state: &mut State, field: Field, id: &str, body: &Value) -> Response {
+    for one in field(state).iter_mut().filter(|one| is(one, id)) {
+        let mut kept = body.clone();
+        unredacted(&mut kept, one);
+        kept["id"] = one["id"].clone();
+        *one = kept;
     }
+    text(200, "")
 }
 
 fn unredacted(written: &mut Value, held: &Value) {
@@ -574,14 +566,15 @@ pub fn operators(live: &Simulated) {
     state.account = Some((USERNAME.to_owned(), PASSWORD.to_owned()));
     state.indexers.push(json!({
         "id": 1, "name": "IPTorrents", "identifier": "ipt", "enabled": true, "implementation": "irc",
-        "base_url": "https://iptorrents.com/", "settings": { "passkey": PASSKEY }, "irc": irc()
+        "base_url": "https://iptorrents.com/", "settings": { "passkey": PASSKEY, "rsskey": RSSKEY }, "irc": irc()
     }));
     state.networks.push(json!({
         "id": 1, "name": "IPTorrents", "enabled": true, "server": "irc.iptorrents.com", "port": 6697,
-        "tls": true, "nick": "operator_bot", "pass": "", "auth": { "mechanism": "NONE" },
+        "tls": true, "nick": "operator_bot", "pass": NETWORK_PASS, "auth": { "mechanism": "NONE" },
         "invite_command": "", "bot_mode": false, "connected": true,
         "channels": [{ "id": 1, "enabled": true, "name": "#ipt.announce", "monitoring": true,
-                       "last_announce": "2026-12-13T20:31:12Z" }]
+                       "last_announce": "2026-12-13T20:31:12Z" },
+                     { "id": 2, "enabled": true, "name": "#ipt.chat", "monitoring": true }]
     }));
     state.downloaders.push(json!({
         "id": 1, "name": "qbit", "type": "QBITTORRENT", "enabled": true, "host": "http://qbittorrent",
@@ -617,12 +610,9 @@ impl Pair {
         let decider = Arc::new(Simulated::new(Some(logs.join(super::log::FILE))));
         let (to_live, to_decider) = (Arc::clone(&live), Arc::clone(&decider));
         let http: Arc<dyn Http> = Fake::handing(move |request: Request| {
-            let answered = if let Some(path) = request.url.strip_prefix(LIVE_AT) {
-                to_live.answer(&request, path)
-            } else if let Some(path) = request.url.strip_prefix(DECIDER_AT) {
-                to_decider.answer(&request, path)
-            } else {
-                text(599, "")
+            let answered = match request.url.strip_prefix(LIVE_AT) {
+                Some(path) => to_live.answer(&request, path),
+                None => to_decider.answer(&request, request.url.trim_start_matches(DECIDER_AT)),
             };
             Box::pin(async move { Ok(answered) })
         });

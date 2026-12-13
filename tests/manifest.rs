@@ -29,30 +29,74 @@ fn autobrr_starts_logging_at_info_from_the_file_it_reads_again() {
     );
 }
 
-#[test]
-fn every_rehearsal_is_held_inside_the_stack_publishing_and_reaching_nothing() {
+fn services() -> Vec<toml::Table> {
     let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/plugin.toml"))
         .unwrap_or_default();
     let manifest: toml::Table = text.parse().unwrap_or_default();
-    let services: Vec<&toml::Table> = manifest
+    manifest
         .get("service")
         .and_then(toml::Value::as_array)
         .into_iter()
         .flatten()
         .filter_map(toml::Value::as_table)
-        .collect();
-    let named = |id: &str| {
-        services
-            .iter()
-            .find(|service| service.get("id").and_then(toml::Value::as_str) == Some(id))
-            .copied()
-    };
-    for rehearsal in services
+        .cloned()
+        .collect()
+}
+
+fn said<'a>(service: &'a toml::Table, field: &str) -> Option<&'a str> {
+    service.get(field).and_then(toml::Value::as_str)
+}
+
+fn rehearsals(services: &[toml::Table]) -> Vec<&str> {
+    services
         .iter()
         .filter_map(|service| service.get("rehearsal"))
         .filter_map(|rehearsal| rehearsal.get("service"))
         .filter_map(toml::Value::as_str)
+        .collect()
+}
+
+#[test]
+fn every_autobrr_but_the_live_one_is_a_rehearsal_and_each_runs_as_the_operator() {
+    let services = services();
+    let image = services
+        .iter()
+        .find(|service| said(service, "id") == Some("autobrr"))
+        .and_then(|live| said(live, "image"));
+    let autobrrs: Vec<&toml::Table> = services
+        .iter()
+        .filter(|service| image.is_some() && said(service, "image") == image)
+        .collect();
+    assert!(!autobrrs.is_empty());
+    let rehearsals = rehearsals(&services);
+    for autobrr in autobrrs {
+        let id = said(autobrr, "id").unwrap_or_default();
+        assert!(
+            id == "autobrr" || rehearsals.contains(&id),
+            "{id} runs autobrr and is no rehearsal"
+        );
+        assert_eq!(said(autobrr, "user_mode"), Some("uid"), "{id}");
+    }
+    for adapter in services
+        .iter()
+        .filter(|service| said(service, "fronts") == Some("autobrr"))
     {
+        assert!(
+            matches!(said(adapter, "user_mode"), None | Some("uid")),
+            "{adapter:?}"
+        );
+    }
+}
+
+#[test]
+fn every_rehearsal_is_held_inside_the_stack_publishing_and_reaching_nothing() {
+    let services = services();
+    let named = |id: &str| {
+        services
+            .iter()
+            .find(|service| said(service, "id") == Some(id))
+    };
+    for rehearsal in rehearsals(&services) {
         let sibling = named(rehearsal);
         let held = sibling
             .and_then(|sibling| sibling.get("network"))

@@ -98,6 +98,18 @@ pub struct Autobrr {
     replaying: Mutex<()>,
 }
 
+/// The lines the live instance keeps of one channel a tracker announces in.
+struct Heard<'a> {
+    /// The network the channel is on.
+    network: &'a Network,
+    /// The tracker announcing in it.
+    tracker: &'a Tracker,
+    /// How the tracker announces in it.
+    announced: &'a known::Announced,
+    /// The lines kept of it.
+    lines: Vec<Message>,
+}
+
 impl Autobrr {
     /// The two autobrrs `places` names, asked through `http`, under the plugin's `key`:
     /// the live one signed in to with the account the core wrote to `configuration`, the
@@ -160,6 +172,28 @@ impl Autobrr {
         self.live.answers().await
     }
 
+    /// What the adapter keeps.
+    async fn what_is_kept(&self) -> Result<kept::Held, Failure> {
+        self.kept.read().await.map_err(|why| self.unkept(&why))
+    }
+
+    /// Keep `held`, replacing what the adapter kept.
+    async fn keep(&self, held: &kept::Held) -> Result<(), Failure> {
+        self.kept.write(held).await.map_err(|why| self.unkept(&why))
+    }
+
+    /// What is said where the decider's log cannot be read.
+    fn unlogged(&self, why: &impl std::fmt::Display) -> Failure {
+        self.decider
+            .refused(&format!("its log could not be read: {why}"))
+    }
+
+    /// What is said where what the adapter keeps cannot be read or written.
+    fn unkept(&self, why: &lemonfiber_adapter_kit::shared::Unshared) -> Failure {
+        self.live
+            .refused(&format!("what the adapter keeps could not be kept: {why}"))
+    }
+
     /// Hold the live instance at [`level::LEVEL`], write the operator's tracker keys where
     /// they changed, and count and keep what its channels were heard with.
     ///
@@ -177,7 +211,7 @@ impl Autobrr {
         })?;
         let (_, networks, trackers) = self.known().await?;
         let heard = self.heard(&networks, &trackers).await?;
-        self.counted(&networks, &trackers, &heard)?;
+        self.counted(&heard)?;
         self.keep_last(&trackers, &heard).await
     }
 
@@ -189,19 +223,20 @@ impl Autobrr {
         Ok((indexers, networks, trackers))
     }
 
-    /// The lines the live instance keeps of each channel a tracker announces in, by
-    /// network id and channel.
-    async fn heard(
+    /// The lines the live instance keeps of each channel a tracker announces in.
+    async fn heard<'a>(
         &self,
-        networks: &[Network],
-        trackers: &[Tracker],
-    ) -> Result<Vec<(i64, String, Vec<Message>)>, Failure> {
+        networks: &'a [Network],
+        trackers: &'a [Tracker],
+    ) -> Result<Vec<Heard<'a>>, Failure> {
         let mut heard = Vec::new();
         for network in networks {
             for channel in &network.channels {
-                if known::announcing(trackers, network, &channel.name).is_none() {
+                let Some((tracker, announced)) =
+                    known::announcing(trackers, network, &channel.name)
+                else {
                     continue;
-                }
+                };
                 let lines: Vec<Message> = self
                     .live
                     .get(&format!(
@@ -210,44 +245,36 @@ impl Autobrr {
                         channel_in_path(&channel.name)
                     ))
                     .await?;
-                heard.push((network.id, channel.name.clone(), lines));
+                heard.push(Heard {
+                    network,
+                    tracker,
+                    announced,
+                    lines,
+                });
             }
         }
         Ok(heard)
     }
 
     /// Count the lines `heard` holds that no pattern of their tracker's reads.
-    fn counted(
-        &self,
-        networks: &[Network],
-        trackers: &[Tracker],
-        heard: &[(i64, String, Vec<Message>)],
-    ) -> Result<(), Failure> {
+    fn counted(&self, heard: &[Heard<'_>]) -> Result<(), Failure> {
         let mut tally = self.tally.lock().unwrap_or_else(PoisonError::into_inner);
-        for (id, channel, lines) in heard {
-            let Some(network) = networks.iter().find(|network| network.id == *id) else {
-                continue;
-            };
-            let Some(tracker) = known::announcing(trackers, network, channel) else {
-                continue;
-            };
-            let Some(announced) = tracker.channel(channel) else {
-                continue;
-            };
-            let patterns =
-                Patterns::of(&tracker.name, announced).map_err(|why| self.live.refused(&why))?;
-            tally.count((&network.name, channel), announced, &patterns, lines);
+        for one in heard {
+            let patterns = Patterns::of(&one.tracker.name, one.announced)
+                .map_err(|why| self.live.refused(&why))?;
+            tally.count(
+                (&one.network.name, &one.announced.name),
+                one.announced,
+                &patterns,
+                &one.lines,
+            );
         }
         Ok(())
     }
 
     /// Keep the line the newest match was announced with, where the live instance still
     /// holds it.
-    async fn keep_last(
-        &self,
-        trackers: &[Tracker],
-        heard: &[(i64, String, Vec<Message>)],
-    ) -> Result<(), Failure> {
+    async fn keep_last(&self, trackers: &[Tracker], heard: &[Heard<'_>]) -> Result<(), Failure> {
         let releases = self.releases(Some(1)).await?;
         let Some(newest) = releases
             .iter()
@@ -262,7 +289,7 @@ impl Autobrr {
         };
         let channels: Vec<(String, Vec<Message>)> = heard
             .iter()
-            .map(|(_, channel, lines)| (channel.clone(), lines.clone()))
+            .map(|one| (one.announced.name.clone(), one.lines.clone()))
             .collect();
         let Some(line) = heard::line_of(tracker, &channels, &newest.name) else {
             return Ok(());
@@ -273,15 +300,12 @@ impl Autobrr {
             filter: newest.filter.clone(),
             at: instant::seconds(&newest.timestamp).unwrap_or_default(),
         };
-        let mut held = self.kept.read().await;
+        let mut held = self.what_is_kept().await?;
         if held.last_matched.as_ref() == Some(&matched) {
             return Ok(());
         }
         held.last_matched = Some(matched);
-        self.kept.write(&held).await.map_err(|why| {
-            self.live
-                .refused(&format!("the line last matched could not be kept: {why}"))
-        })
+        self.keep(&held).await
     }
 
     /// The release log, newest first, as far back as `filters` need, or `pages` pages.
@@ -352,13 +376,16 @@ impl Autobrr {
     /// The decision on `replayed`, by the decider.
     async fn decide(&self, replayed: &AnnounceReplay) -> Result<AnnounceDecision, Failure> {
         let (_, _, trackers) = self.known().await?;
-        let Some(tracker) = trackers
+        let Some((tracker, announced)) = trackers
             .iter()
-            .find(|tracker| tracker.named(&replayed.tracker))
+            .filter(|tracker| tracker.named(&replayed.tracker))
+            .find_map(|tracker| {
+                tracker
+                    .channels
+                    .first()
+                    .map(|announced| (tracker, announced))
+            })
         else {
-            return Ok(AnnounceDecision::Unparsed);
-        };
-        let Some(announced) = tracker.channels.first() else {
             return Ok(AnnounceDecision::Unparsed);
         };
         let lines: Vec<&str> = replayed.line.lines().collect();
@@ -383,10 +410,7 @@ impl Autobrr {
             .log
             .read()
             .await
-            .map_err(|why| {
-                self.decider
-                    .refused(&format!("its log could not be read: {why}"))
-            })?
+            .map_err(|why| self.unlogged(&why))?
             .len();
         self.decided.open();
         let decision = self
@@ -428,10 +452,11 @@ impl Autobrr {
         let started = tokio::time::Instant::now();
         loop {
             self.decided.told_within(replay::LOOK_EVERY).await;
-            let written = self.log.since(from).await.map_err(|why| {
-                self.decider
-                    .refused(&format!("its log could not be read: {why}"))
-            })?;
+            let written = self
+                .log
+                .since(from)
+                .await
+                .map_err(|why| self.unlogged(&why))?;
             let seen = log::seen(&written);
             let passed = started.elapsed() >= replay::BOUND;
             if let Some(decision) = replay::decided(
@@ -464,7 +489,7 @@ impl Autobrr {
             .map(|indexer| format!("{}:{}", indexer.identifier, indexer.id))
             .collect();
         let digest = destinations::digest_of(&self.key, &[written.as_str(), &ids.join(",")]);
-        let mut held = self.kept.read().await;
+        let mut held = self.what_is_kept().await?;
         if held.keys == digest {
             return Ok(false);
         }
@@ -473,10 +498,7 @@ impl Autobrr {
         }
         keys::write(&self.live, &read, (&indexers, &networks, &trackers)).await?;
         held.keys = digest;
-        self.kept.write(&held).await.map_err(|why| {
-            self.live
-                .refused(&format!("what was written could not be kept: {why}"))
-        })?;
+        self.keep(&held).await?;
         Ok(true)
     }
 }
@@ -511,7 +533,7 @@ impl Announcing for Autobrr {
                     .map(move |channel| (network, channel))
             })
             .filter_map(|(network, channel)| {
-                let tracker = known::announcing(&trackers, network, &channel.name)?;
+                let (tracker, _) = known::announcing(&trackers, network, &channel.name)?;
                 Some(AnnounceChannel {
                     network: network.name.clone(),
                     name: channel.name.clone(),
@@ -547,7 +569,7 @@ impl Announcing for Autobrr {
     async fn unparsed(&self) -> Result<AnnounceUnparsed, Failure> {
         let (_, networks, trackers) = self.known().await?;
         let heard = self.heard(&networks, &trackers).await?;
-        self.counted(&networks, &trackers, &heard)?;
+        self.counted(&heard)?;
         let lines = self
             .tally
             .lock()
@@ -557,7 +579,7 @@ impl Announcing for Autobrr {
     }
 
     async fn destinations(&self) -> Result<Vec<AnnounceDestination>, Failure> {
-        let held = self.kept.read().await;
+        let held = self.what_is_kept().await?;
         let mut answered = Vec::new();
         for downloader in self.downloaders().await? {
             if !held.destinations.contains_key(&downloader.name) {
@@ -571,13 +593,7 @@ impl Announcing for Autobrr {
             let credential = if tested.is_success() {
                 CredentialTaken::Accepted
             } else {
-                let why = serde_json::from_str::<Value>(&tested.body)
-                    .ok()
-                    .and_then(|said| {
-                        said.get("message")
-                            .and_then(Value::as_str)
-                            .map(scrub::scrubbed)
-                    })
+                let why = scrub::message(&tested.body)
                     .unwrap_or_else(|| format!("autobrr answered {}", tested.status));
                 CredentialTaken::Refused { why }
             };
@@ -603,7 +619,7 @@ impl Announcing for Autobrr {
         let (_, networks, trackers) = self.known().await?;
         let heard = self.heard(&networks, &trackers).await?;
         self.keep_last(&trackers, &heard).await?;
-        Ok(self.kept.read().await.last_matched)
+        Ok(self.what_is_kept().await?.last_matched)
     }
 
     async fn use_destinations(&self, given: &AnnounceDestinations) -> Result<Handed, Failure> {
@@ -616,7 +632,7 @@ impl Announcing for Autobrr {
         let _keeping = self.keeping.lock().await;
         let held = self.downloaders().await?;
         let keys_changed = self.keys_written(given.dry_run).await?;
-        let mut kept = self.kept.read().await;
+        let mut kept = self.what_is_kept().await?;
         let plan = destinations::plan(&held, &written, &kept.destinations, &self.key)
             .map_err(|why| self.live.refused(&why))?;
         if given.dry_run || plan.is_empty() {
@@ -631,10 +647,7 @@ impl Announcing for Autobrr {
                 .entry(downloader.name.clone())
                 .or_default();
         }
-        self.kept.write(&kept).await.map_err(|why| {
-            self.live
-                .refused(&format!("what is written could not be kept: {why}"))
-        })?;
+        self.keep(&kept).await?;
         for (id, downloader) in &plan.replaced {
             self.live
                 .tell(
@@ -658,7 +671,7 @@ impl Announcing for Autobrr {
                 .tell(Method::Delete, &format!("/api/downloaders/{id}"), None)
                 .await?;
         }
-        kept = self.kept.read().await;
+        kept = self.what_is_kept().await?;
         kept.destinations = written
             .iter()
             .map(|downloader| {
@@ -668,10 +681,7 @@ impl Announcing for Autobrr {
                 )
             })
             .collect();
-        self.kept.write(&kept).await.map_err(|why| {
-            self.live
-                .refused(&format!("what was written could not be kept: {why}"))
-        })?;
+        self.keep(&kept).await?;
         Ok(Handed::Changed)
     }
 }

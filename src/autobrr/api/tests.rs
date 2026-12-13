@@ -130,7 +130,7 @@ async fn a_refusal_says_autobrrs_own_message_or_its_status() {
 }
 
 #[tokio::test]
-async fn a_refusal_quoting_an_address_says_neither_its_account_nor_its_query() {
+async fn a_refusal_quoting_an_address_says_only_its_scheme_and_host() {
     let directory = Directory::new();
     credential(directory.path(), &[]);
     let said = "{\"message\":\"could not reach http://fake-user:fake-secret@qbittorrent:8080/add?passkey=fake-key\"}";
@@ -142,7 +142,7 @@ async fn a_refusal_quoting_an_address_says_neither_its_account_nor_its_query() {
     let Err(Failure::Refused { detail, .. }) = refused else {
         unreachable!("{refused:?}");
     };
-    assert_eq!(detail, "could not reach http://…@qbittorrent:8080/add?…");
+    assert_eq!(detail, "could not reach http://…@qbittorrent:8080/…");
 }
 
 #[tokio::test]
@@ -201,4 +201,124 @@ async fn an_answer_that_is_not_what_was_asked_for_is_refused() {
     let rig = Rig::new(&[]);
     let unread: Result<Vec<String>, Failure> = rig.autobrr.live.get("/api/healthz/liveness").await;
     assert!(matches!(unread, Err(Failure::Refused { .. })));
+}
+
+fn refused_with(detail: &str) -> Result<Value, Failure> {
+    Err(Failure::Refused {
+        service: "autobrr".to_owned(),
+        detail: detail.to_owned(),
+    })
+}
+
+#[tokio::test]
+async fn an_onboarding_autobrr_refuses_is_refused_in_its_words() {
+    let directory = Directory::new();
+    credential(directory.path(), &[]);
+    let http = Fake::by_path_in_turn(vec![(
+        "/api/auth/onboard",
+        vec![
+            Answer::reply(204, ""),
+            Answer::reply(500, "{\"message\":\"onboarding is shut\"}"),
+        ],
+    )]);
+    same!(
+        api(http, &directory).get("/api/filters").await,
+        refused_with("onboarding is shut")
+    );
+}
+
+#[tokio::test]
+async fn keys_autobrr_will_not_list_or_make_are_refused_in_its_words() {
+    let directory = Directory::new();
+    credential(directory.path(), &[]);
+    let signed_in = || {
+        vec![
+            ("/api/auth/onboard", Answer::reply(503, "")),
+            ("/api/auth/login", Answer::reply(204, "")),
+        ]
+    };
+    let mut unlisted = signed_in();
+    unlisted.push((
+        "/api/keys",
+        Answer::reply(500, "{\"message\":\"the keys are unreadable\"}"),
+    ));
+    same!(
+        api(Fake::by_path(unlisted), &directory)
+            .get("/api/filters")
+            .await,
+        refused_with("the keys are unreadable")
+    );
+    let unmade = Fake::by_path_in_turn(vec![
+        ("/api/auth/onboard", vec![Answer::reply(503, "")]),
+        ("/api/auth/login", vec![Answer::reply(204, "")]),
+        (
+            "/api/keys",
+            vec![
+                Answer::reply(200, "[]"),
+                Answer::reply(500, "{\"message\":\"no key is made\"}"),
+            ],
+        ),
+    ]);
+    same!(
+        api(unmade, &directory).get("/api/filters").await,
+        refused_with("no key is made")
+    );
+}
+
+#[tokio::test]
+async fn a_key_autobrr_refuses_even_made_again_is_unauthorised() {
+    let directory = Directory::new();
+    credential(directory.path(), &[]);
+    let made = || Answer::reply(201, "{\"key\":\"fake-made-key\"}");
+    let http = Fake::by_path_in_turn(vec![
+        (
+            "/api/auth/onboard",
+            vec![Answer::reply(503, ""), Answer::reply(503, "")],
+        ),
+        (
+            "/api/auth/login",
+            vec![Answer::reply(204, ""), Answer::reply(204, "")],
+        ),
+        (
+            "/api/keys",
+            vec![
+                Answer::reply(200, "[]"),
+                made(),
+                Answer::reply(200, "[]"),
+                made(),
+            ],
+        ),
+        (
+            "/api/filters",
+            vec![Answer::reply(403, ""), Answer::reply(401, "")],
+        ),
+    ]);
+    same!(
+        api(http, &directory).get::<Value>("/api/filters").await,
+        Err(Failure::Unauthorised {
+            service: "autobrr".to_owned()
+        })
+    );
+}
+
+#[tokio::test]
+async fn a_key_made_since_another_was_refused_is_the_one_held() {
+    let rig = Rig::new(&[]);
+    let _: Result<Value, Failure> = rig.autobrr.live.get("/api/filters").await;
+    let made = |rig: &Rig| {
+        rig.pair
+            .live
+            .asked()
+            .iter()
+            .filter(|(method, path, _)| *method == Method::Post && path == "/api/keys")
+            .count()
+    };
+    let before = made(&rig);
+    assert!(rig
+        .autobrr
+        .live
+        .made(Some("a-key-refused-before"))
+        .await
+        .is_ok());
+    assert_eq!(made(&rig), before);
 }

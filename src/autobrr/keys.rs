@@ -6,7 +6,7 @@
 //! No value is ever said back: a line that is not one is refused by its number, and a
 //! key autobrr has no place for by its indexer and setting.
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use lemonfiber_ports::http::Method;
 use lemonfiber_ports::service::Failure;
@@ -184,42 +184,42 @@ pub async fn write(
         placed.push((key, place));
     }
     for (key, place) in placed {
-        let mut held: Value = live.get(&place).await?;
+        let mut held: Map<String, Value> = live.get(&place).await?;
         set(&mut held, &key.setting, &key.value);
-        live.tell(Method::Put, &place, Some(&held)).await?;
+        live.tell(Method::Put, &place, Some(&Value::Object(held)))
+            .await?;
     }
     Ok(())
 }
 
-/// `held`, an indexer or network as autobrr answers it, with `setting` set to `value`.
-fn set(held: &mut Value, setting: &Setting, value: &str) {
+/// `held`, an indexer or network as autobrr answers it, with `setting` set to `value`, and
+/// what it is set within made where autobrr answered none.
+fn set(held: &mut Map<String, Value>, setting: &Setting, value: &str) {
     let text = Value::String(value.to_owned());
-    match setting {
-        Setting::Indexer(name) => {
-            if let Some(settings) = held.get_mut("settings").and_then(Value::as_object_mut) {
-                settings.insert(name.clone(), text);
-            }
+    let (within, name) = match setting {
+        Setting::Indexer(name) => ("settings", name.as_str()),
+        Setting::Network(name) => {
+            let Some(parted) = name.split_once('.') else {
+                held.insert(name.clone(), text);
+                return;
+            };
+            parted
         }
-        Setting::Network(name) => match name.split_once('.') {
-            Some((_, part)) => {
-                if let Some(auth) = held.get_mut("auth").and_then(Value::as_object_mut) {
-                    auth.insert(part.to_owned(), text);
-                    let unset = auth
-                        .get("mechanism")
-                        .and_then(Value::as_str)
-                        .is_none_or(|mechanism| mechanism.is_empty() || mechanism == "NONE");
-                    if part == "password" && unset {
-                        auth.insert("mechanism".to_owned(), Value::String(NICKSERV.to_owned()));
-                    }
-                }
-            }
-            None => {
-                if let Some(network) = held.as_object_mut() {
-                    network.insert(name.clone(), text);
-                }
-            }
-        },
+    };
+    let mut inner = match held.remove(within) {
+        Some(Value::Object(inner)) => inner,
+        _ => Map::new(),
+    };
+    inner.insert(name.to_owned(), text);
+    if (within, name) == ("auth", "password")
+        && inner
+            .get("mechanism")
+            .and_then(Value::as_str)
+            .is_none_or(|mechanism| mechanism.is_empty() || mechanism == "NONE")
+    {
+        inner.insert("mechanism".to_owned(), Value::String(NICKSERV.to_owned()));
     }
+    held.insert(within.to_owned(), Value::Object(inner));
 }
 
 #[cfg(test)]

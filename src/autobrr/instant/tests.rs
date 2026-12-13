@@ -50,6 +50,7 @@ fn a_zone_is_read_east_of_utc() {
     assert_eq!(zone_seconds("+02:30"), Some(9_000));
     assert_eq!(zone_seconds("-05:00"), Some(-18_000));
     assert_eq!(zone_seconds(""), None);
+    assert_eq!(zone_seconds("02:00"), None);
     assert_eq!(zone_seconds("+0200"), None);
     assert_eq!(zone_seconds("+xx:00"), None);
     assert_eq!(zone_seconds("+02:yy"), None);

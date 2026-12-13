@@ -58,27 +58,63 @@ fn a_key_never_shows_its_value_when_printed() {
     assert!(!format!("{read:?}").contains("fake-secret"));
 }
 
+fn held(answered: serde_json::Value) -> serde_json::Map<String, serde_json::Value> {
+    serde_json::from_value(answered).unwrap_or_default()
+}
+
+fn set_to(
+    mut answered: serde_json::Map<String, serde_json::Value>,
+    setting: &Setting,
+) -> serde_json::Value {
+    set(&mut answered, setting, "fake-value");
+    serde_json::Value::Object(answered)
+}
+
 #[test]
 fn a_nickserv_password_sets_the_mechanism_where_none_was() {
-    let mut network = serde_json::json!({ "auth": { "mechanism": "NONE" } });
-    set(
-        &mut network,
-        &Setting::Network("auth.password".to_owned()),
-        "fake",
+    let password = || Setting::Network("auth.password".to_owned());
+    let none = set_to(
+        held(serde_json::json!({ "auth": { "mechanism": "NONE" } })),
+        &password(),
     );
-    assert_eq!(network["auth"]["mechanism"], NICKSERV);
-    let mut sasl = serde_json::json!({ "auth": { "mechanism": "SASL_PLAIN" } });
-    set(
-        &mut sasl,
-        &Setting::Network("auth.password".to_owned()),
-        "fake",
+    assert_eq!(none["auth"]["mechanism"], NICKSERV);
+    let sasl = set_to(
+        held(serde_json::json!({ "auth": { "mechanism": "SASL_PLAIN" } })),
+        &password(),
     );
     assert_eq!(sasl["auth"]["mechanism"], "SASL_PLAIN");
-    let mut account = serde_json::json!({ "auth": {} });
-    set(
-        &mut account,
+    let account = set_to(
+        held(serde_json::json!({ "auth": {} })),
         &Setting::Network("auth.account".to_owned()),
-        "fake",
     );
-    assert_eq!(account["auth"]["account"], "fake");
+    assert_eq!(account["auth"]["account"], "fake-value");
+    assert!(account["auth"].get("mechanism").is_none());
+}
+
+#[test]
+fn what_a_setting_is_set_within_is_made_where_autobrr_answered_none() {
+    let unauthed = set_to(
+        held(serde_json::json!({ "nick": "bot" })),
+        &Setting::Network("auth.password".to_owned()),
+    );
+    assert_eq!(unauthed["auth"]["password"], "fake-value");
+    assert_eq!(unauthed["auth"]["mechanism"], NICKSERV);
+    let unset = set_to(
+        held(serde_json::json!({ "settings": null })),
+        &Setting::Indexer("passkey".to_owned()),
+    );
+    assert_eq!(unset["settings"]["passkey"], "fake-value");
+    let kept = set_to(
+        held(serde_json::json!({ "settings": { "rsskey": "theirs" } })),
+        &Setting::Indexer("passkey".to_owned()),
+    );
+    assert_eq!(
+        kept["settings"],
+        serde_json::json!({ "rsskey": "theirs", "passkey": "fake-value" })
+    );
+    let nick = set_to(
+        held(serde_json::json!({ "nick": "bot" })),
+        &Setting::Network("nick".to_owned()),
+    );
+    assert_eq!(nick, serde_json::json!({ "nick": "fake-value" }));
 }
