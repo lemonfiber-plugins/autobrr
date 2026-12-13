@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use lemonfiber_adapter_kit::shared::{Shared, SharedName};
+use lemonfiber_adapter_kit::shared::{Shared, SharedName, Unshared};
 use lemonfiber_ports::http::{Http, Method, Request, Response};
 use lemonfiber_ports::random::Random;
 use lemonfiber_ports::service::Failure;
@@ -330,9 +330,7 @@ impl Api {
         random: &dyn Random,
     ) -> Result<(String, String), Failure> {
         let kept = Shared::at(&self.configuration);
-        let name = SharedName::new(file).map_err(|why| self.refused(&why.to_string()))?;
-        let read = kept
-            .read(&name)
+        let (name, read) = kept_in(&kept, file)
             .await
             .map_err(|why| self.refused(&format!("its account could not be read: {why}")))?;
         if let Some(written) = read {
@@ -412,6 +410,13 @@ impl Api {
             service: self.instance.service.to_owned(),
         }
     }
+}
+
+/// What `kept` holds in `file`, and the name it is held under.
+async fn kept_in(kept: &Shared, file: &str) -> Result<(SharedName, Option<Vec<u8>>), Unshared> {
+    let name = SharedName::new(file)?;
+    let read = kept.read(&name).await?;
+    Ok((name, read))
 }
 
 /// Whether autobrr refused the key or the account.

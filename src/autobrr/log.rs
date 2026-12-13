@@ -112,9 +112,9 @@ impl Log {
     /// The log the decider whose configuration directory is `directory` writes.
     #[must_use]
     pub fn in_directory(directory: &Shared) -> Self {
-        let directory = SharedName::new(DIRECTORY)
-            .map_or_else(|_| directory.clone(), |name| directory.beneath(name));
-        Self { directory }
+        Self {
+            directory: directory.clone(),
+        }
     }
 
     /// What it holds now, or nothing where it is not there yet.
@@ -123,8 +123,9 @@ impl Log {
     ///
     /// [`Unshared`] where it cannot be read.
     pub async fn read(&self) -> Result<Vec<u8>, Unshared> {
+        let beneath = self.directory.beneath(SharedName::new(DIRECTORY)?);
         let name = SharedName::new(FILE)?;
-        Ok(self.directory.read(&name).await?.unwrap_or_default())
+        Ok(beneath.read(&name).await?.unwrap_or_default())
     }
 
     /// What it holds past its first `from` bytes, or all it holds where it holds fewer,

@@ -76,6 +76,33 @@ fn a_filter_asked_about_that_another_caught_first_is_said_so() {
 }
 
 #[test]
+fn a_filter_asked_about_that_refused_the_line_is_said_alone() {
+    let filters = [
+        mirror("films", true, &["ipt"]),
+        mirror("shows", true, &["ipt"]),
+    ];
+    let asked = Against {
+        filter: Some("shows"),
+        ..AGAINST
+    };
+    assert_eq!(
+        decided(
+            &filters,
+            &[rejected("films", "no"), rejected("shows", "not a show")],
+            &[],
+            asked,
+            false
+        ),
+        Some(AnnounceDecision::Uncaught {
+            filters: vec![AnnounceUncaught {
+                filter: "shows".to_owned(),
+                why: "not a show".to_owned()
+            }],
+        })
+    );
+}
+
+#[test]
 fn a_call_back_for_no_filter_held_settles_nothing() {
     let filters = [mirror("films", true, &["ipt"])];
     assert_eq!(decided(&filters, &[], &[7], AGAINST, false), None);

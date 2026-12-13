@@ -821,6 +821,15 @@ async fn grabs_are_counted_across_every_page_of_the_release_log_the_window_reach
         .filter(|(_, path, _)| path.starts_with("/api/release?"))
         .count();
     assert_eq!(pages, 2);
+    assert!(rig.autobrr.last_matched().await.is_ok());
+    let asked_since = rig
+        .pair
+        .live
+        .asked()
+        .iter()
+        .filter(|(_, path, _)| path.starts_with("/api/release?"))
+        .count();
+    assert_eq!(asked_since, pages + 1);
 }
 
 #[tokio::test]
@@ -899,6 +908,31 @@ async fn a_decider_log_that_cannot_be_read_is_refused() {
     let refused = rig.autobrr.replay(&replayed(FILM, None)).await;
     assert!(
         matches!(refused, Err(Failure::Refused { detail, .. }) if detail.starts_with("its log could not be read"))
+    );
+}
+
+#[tokio::test]
+async fn a_decider_log_that_cannot_be_read_while_a_replay_waits_is_refused() {
+    let rig = Rig::new(&[]);
+    let file = rig.decider_directory.join("log").join("autobrr.log");
+    judging(&rig, move |_, _| {
+        let _ = std::fs::remove_file(&file);
+        let _ = std::fs::create_dir_all(&file);
+        Err("unread".to_owned())
+    });
+    let refused = rig.autobrr.replay(&replayed(FILM, None)).await;
+    assert!(
+        matches!(refused, Err(Failure::Refused { detail, .. }) if detail.starts_with("its log could not be read"))
+    );
+}
+
+#[tokio::test]
+async fn what_is_kept_that_cannot_be_read_refuses_the_destinations_asked() {
+    let rig = Rig::new(&[]);
+    assert!(std::fs::create_dir(rig.configuration.join(super::kept::FILE)).is_ok());
+    let refused = rig.autobrr.destinations().await;
+    assert!(
+        matches!(refused, Err(Failure::Refused { detail, .. }) if detail.starts_with("what the adapter keeps could not be kept"))
     );
 }
 

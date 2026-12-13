@@ -78,6 +78,16 @@ async fn an_account_autobrr_refuses_or_none_written_is_unauthorised() {
             service: "autobrr".to_owned()
         })
     );
+    credential(directory.path(), &[("password", "")]);
+    let unset: Result<Value, Failure> = api(Fake::always(Answer::reply(204, "")), &directory)
+        .get("/api/filters")
+        .await;
+    same!(
+        unset,
+        Err(Failure::Unauthorised {
+            service: "autobrr".to_owned()
+        })
+    );
 }
 
 #[tokio::test]
@@ -168,12 +178,8 @@ async fn an_account_the_adapter_cannot_make_for_want_of_randomness_is_refused() 
     assert!(!directory.path().join("made.json").exists());
 }
 
-#[tokio::test]
-async fn a_kept_account_the_adapter_did_not_write_is_refused_and_kept() {
-    let directory = Directory::new();
-    let kept = directory.path().join("made.json");
-    assert!(std::fs::write(&kept, "not an account").is_ok());
-    let made = Api::new(
+fn made_in(directory: &Directory) -> Api {
+    Api::new(
         Instance {
             at: LIVE_AT.to_owned(),
             service: "autobrr-decider",
@@ -185,8 +191,36 @@ async fn a_kept_account_the_adapter_did_not_write_is_refused_and_kept() {
         },
         Fake::always(Answer::reply(204, "")),
         directory.path(),
+    )
+}
+
+#[tokio::test]
+async fn a_kept_account_that_cannot_be_read_or_kept_is_refused() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let directory = Directory::new();
+    let kept = directory.path().join("made.json");
+    assert!(std::fs::create_dir(&kept).is_ok());
+    let unread: Result<Value, Failure> = made_in(&directory).get("/api/filters").await;
+    assert!(
+        matches!(unread, Err(Failure::Refused { detail, .. }) if detail.starts_with("its account could not be read"))
     );
-    let refused: Result<Value, Failure> = made.get("/api/filters").await;
+    assert!(std::fs::remove_dir(&kept).is_ok());
+    let shut = std::fs::Permissions::from_mode(0o500);
+    assert!(std::fs::set_permissions(directory.path(), shut).is_ok());
+    let unkept: Result<Value, Failure> = made_in(&directory).get("/api/filters").await;
+    let open = std::fs::Permissions::from_mode(0o700);
+    assert!(std::fs::set_permissions(directory.path(), open).is_ok());
+    assert!(
+        matches!(unkept, Err(Failure::Refused { detail, .. }) if detail.starts_with("its account could not be kept"))
+    );
+}
+
+#[tokio::test]
+async fn a_kept_account_the_adapter_did_not_write_is_refused_and_kept() {
+    let directory = Directory::new();
+    let kept = directory.path().join("made.json");
+    assert!(std::fs::write(&kept, "not an account").is_ok());
+    let refused: Result<Value, Failure> = made_in(&directory).get("/api/filters").await;
     assert!(
         matches!(refused, Err(Failure::Refused { detail, .. }) if detail.contains("not one the adapter wrote"))
     );
