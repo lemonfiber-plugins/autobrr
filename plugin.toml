@@ -1,4 +1,4 @@
-#:schema https://raw.githubusercontent.com/lemonfiber/lemonfiber/ee610147c8964d530b7fadc0c2fc22c60691da36/contract/plugin-manifest.schema.json
+#:schema https://raw.githubusercontent.com/lemonfiber/lemonfiber/835870a77c1381e802713996b87730781cc6b34c/contract/plugin-manifest.schema.json
 # autobrr, which the bundle offers and does not ship. The adapter this repository
 # builds speaks lemonfiber's release.announce contract in front of it: it reads what
 # autobrr watches and has done over its API, hands it the destinations lemonfiber

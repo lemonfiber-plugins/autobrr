@@ -151,12 +151,12 @@ pub struct Simulated {
     pub state: Mutex<State>,
     pub judge: Mutex<Option<Judge>>,
     pub decided: Mutex<Option<Arc<Decided>>>,
-    pub log: Option<PathBuf>,
+    pub log: PathBuf,
     pub quiet: std::sync::atomic::AtomicBool,
 }
 
 impl Simulated {
-    fn new(log: Option<PathBuf>) -> Self {
+    fn new(log: PathBuf) -> Self {
         Self {
             state: Mutex::new(State::default()),
             judge: Mutex::new(None),
@@ -178,13 +178,11 @@ impl Simulated {
 
     fn logged(&self, entry: &Value) {
         use std::io::Write as _;
-        if let Some(log) = &self.log {
-            let opened = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(log);
-            let _ = opened.and_then(|mut file| writeln!(file, "{entry}"));
-        }
+        let opened = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.log);
+        let _ = opened.and_then(|mut file| writeln!(file, "{entry}"));
     }
 
     #[expect(
@@ -606,8 +604,8 @@ impl Pair {
     pub fn new(decider_directory: &Path) -> Self {
         let logs = decider_directory.join(super::log::DIRECTORY);
         assert!(std::fs::create_dir_all(&logs).is_ok());
-        let live = Arc::new(Simulated::new(None));
-        let decider = Arc::new(Simulated::new(Some(logs.join(super::log::FILE))));
+        let live = Arc::new(Simulated::new(decider_directory.join("live.log")));
+        let decider = Arc::new(Simulated::new(logs.join(super::log::FILE)));
         let (to_live, to_decider) = (Arc::clone(&live), Arc::clone(&decider));
         let http: Arc<dyn Http> = Fake::handing(move |request: Request| {
             let answered = match request.url.strip_prefix(LIVE_AT) {

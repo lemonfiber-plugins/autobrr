@@ -538,6 +538,7 @@ async fn the_line_last_matched_is_kept_once_heard_and_answered_after_autobrr_for
         matched.as_ref().map(|matched| matched.at),
         Some(1_797_193_869)
     );
+    assert_eq!(rig.autobrr.last_matched().await.ok().flatten(), matched);
     rig.pair.live.held().history.clear();
     assert_eq!(rig.autobrr.last_matched().await.ok().flatten(), matched);
     let kept = rig.configuration.join(super::kept::FILE);
@@ -823,10 +824,27 @@ async fn grabs_are_counted_across_every_page_of_the_release_log_the_window_reach
 }
 
 #[tokio::test]
-async fn no_line_is_last_matched_where_nothing_matched_or_its_line_is_gone() {
+async fn no_line_is_last_matched_where_nothing_matched_its_tracker_is_unknown_or_its_line_is_gone()
+{
     let rig = Rig::new(&[]);
     rig.pair.live.held().releases.clear();
     same!(rig.autobrr.last_matched().await, Ok(None));
+    let mut unknown = released(
+        3,
+        FILM_RELEASE,
+        "films",
+        1,
+        "PUSH_APPROVED",
+        "2026-12-13T20:31:09Z",
+    );
+    unknown["indexer"] = json!({ "name": "Elsewhere", "identifier": "elsewhere" });
+    rig.pair.live.held().releases = vec![unknown];
+    rig.pair.live.held().history.insert(
+        "ipt.announce".to_owned(),
+        vec![heard("IPT", FILM, "2026-12-13T20:31:08Z")],
+    );
+    same!(rig.autobrr.last_matched().await, Ok(None));
+    rig.pair.live.held().history.clear();
     rig.pair.live.held().releases = vec![released(
         1,
         "A Film No Channel Kept",

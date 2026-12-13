@@ -104,9 +104,7 @@ fn what_the_scrubber_before_stripped_is_stripped_and_its_hosts_kept() {
     ] {
         let scrubbed = scrubbed(said);
         assert_eq!(scrubbed, kept);
-        for secret in secrets {
-            assert!(!scrubbed.contains(secret), "{secret} in {scrubbed}");
-        }
+        assert!(secrets.iter().all(|secret| !scrubbed.contains(secret)));
     }
     for said in [
         "Post \"http://x/a?passkey=fake-key\": refused",
