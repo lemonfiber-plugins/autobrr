@@ -1,0 +1,662 @@
+//! autobrr, asked over its API: the live instance the operator set up, which reads the
+//! trackers' announce channels and grabs, and the decider beside it, which holds the
+//! operator's indexers and filters mirrored and decides a replayed line without grabbing.
+
+pub mod api;
+pub mod decided;
+pub mod destinations;
+pub mod heard;
+pub mod instant;
+pub mod kept;
+pub mod keys;
+pub mod known;
+pub mod level;
+pub mod log;
+pub mod mirror;
+pub mod released;
+pub mod replay;
+pub mod window;
+pub mod wire;
+
+use std::path::Path;
+use std::sync::{Arc, Mutex as Held, PoisonError};
+
+use async_trait::async_trait;
+use lemonfiber_adapter_kit::shared::Shared;
+use lemonfiber_ports::http::{Http, Method};
+use lemonfiber_ports::service::{
+    AnnounceChannel, AnnounceChannelState, AnnounceDecision, AnnounceDestination,
+    AnnounceDestinations, AnnounceFilter, AnnounceLastMatched, AnnounceReplay, AnnounceUnparsed,
+    Announcing, CredentialTaken, Failure, Handed, HeldMatch,
+};
+use serde_json::{json, Value};
+use tokio::sync::Mutex;
+
+use api::{Api, Instance};
+use decided::Decided;
+use heard::{Patterns, Tally};
+use kept::Kept;
+use known::Tracker;
+use log::Log;
+use mirror::{Mirrored, Operator};
+use replay::Against;
+use wire::{Downloader, Filter, Indexer, Listed, Message, Network, Release, Releases};
+
+/// What a failure names the live instance.
+pub const LIVE: &str = "autobrr";
+
+/// What a failure names the decider.
+pub const DECIDER: &str = "autobrr-decider";
+
+/// The scopes the adapter's key on the live instance holds.
+pub const LIVE_SCOPES: &[&str] = &[
+    "downloaders:write",
+    "filters:read",
+    "indexers:write",
+    "irc:write",
+    "releases:read",
+];
+
+/// The scopes the adapter's key on the decider holds.
+pub const DECIDER_SCOPES: &[&str] = &["filters:write", "indexers:write", "irc:write"];
+
+/// Where each autobrr answers and keeps its configuration, in the adapter's container.
+#[derive(Debug, Clone)]
+pub struct Places {
+    /// Where the live instance answers.
+    pub live_at: String,
+    /// Its configuration directory.
+    pub live_directory: std::path::PathBuf,
+    /// Where the decider answers.
+    pub decider_at: String,
+    /// Its configuration directory.
+    pub decider_directory: std::path::PathBuf,
+    /// Where the decider reaches the adapter.
+    pub reached_at: String,
+}
+
+/// autobrr, and the decider beside it.
+pub struct Autobrr {
+    live: Api,
+    decider: Api,
+    live_directory: Shared,
+    log: Log,
+    decided: Arc<Decided>,
+    reached_at: String,
+    configuration: std::path::PathBuf,
+    key: String,
+    kept: Kept,
+    mirrored: Mutex<Option<Mirrored>>,
+    tally: Held<Tally>,
+    keeping: Mutex<()>,
+    replaying: Mutex<()>,
+}
+
+impl Autobrr {
+    /// The two autobrrs `places` names, asked through `http`, signed in to with the
+    /// account the core wrote to `configuration`, the adapter's own directory, under the
+    /// plugin's `key`.
+    #[must_use]
+    pub fn new(http: &Arc<dyn Http>, places: Places, configuration: &Path, key: String) -> Self {
+        let instance = |at: String, service, scopes| Instance {
+            at,
+            service,
+            scopes,
+        };
+        let decider_directory = Shared::at(&places.decider_directory);
+        Self {
+            live: Api::new(
+                instance(places.live_at, LIVE, LIVE_SCOPES),
+                Arc::clone(http),
+                configuration,
+            ),
+            decider: Api::new(
+                instance(places.decider_at, DECIDER, DECIDER_SCOPES),
+                Arc::clone(http),
+                configuration,
+            ),
+            live_directory: Shared::at(&places.live_directory),
+            log: Log::in_directory(&decider_directory),
+            decided: Arc::new(Decided::proved_in(configuration)),
+            reached_at: places.reached_at,
+            configuration: configuration.to_path_buf(),
+            key,
+            kept: Kept::in_directory(configuration),
+            mirrored: Mutex::new(None),
+            tally: Held::new(Tally::default()),
+            keeping: Mutex::new(()),
+            replaying: Mutex::new(()),
+        }
+    }
+
+    /// The calls the decider makes back.
+    #[must_use]
+    pub fn decided(&self) -> Arc<Decided> {
+        Arc::clone(&self.decided)
+    }
+
+    /// Whether the live instance answers.
+    pub async fn answers(&self) -> bool {
+        self.live.answers().await
+    }
+
+    /// Hold the live instance at [`level::LEVEL`], write the operator's tracker keys where
+    /// they changed, and count and keep what its channels were heard with.
+    ///
+    /// # Errors
+    ///
+    /// [`Failure`] saying what could not be done, and nothing secret.
+    pub async fn look(&self) -> Result<(), Failure> {
+        let _keeping = self.keeping.lock().await;
+        self.keys_written(false).await?;
+        level::hold(&self.live_directory).await.map_err(|why| {
+            self.live.refused(&format!(
+                "its configuration could not be held at {}: {why}",
+                level::LEVEL
+            ))
+        })?;
+        let (_, networks, trackers) = self.known().await?;
+        let heard = self.heard(&networks, &trackers).await?;
+        self.counted(&networks, &trackers, &heard)?;
+        self.keep_last(&trackers, &heard).await
+    }
+
+    /// The live instance's indexers, networks, and the trackers they announce.
+    async fn known(&self) -> Result<(Vec<Indexer>, Vec<Network>, Vec<Tracker>), Failure> {
+        let indexers: Vec<Indexer> = self.live.get("/api/indexer").await?;
+        let networks: Vec<Network> = self.live.get("/api/irc").await?;
+        let trackers = known::trackers(&indexers);
+        Ok((indexers, networks, trackers))
+    }
+
+    /// The lines the live instance keeps of each channel a tracker announces in, by
+    /// network id and channel.
+    async fn heard(
+        &self,
+        networks: &[Network],
+        trackers: &[Tracker],
+    ) -> Result<Vec<(i64, String, Vec<Message>)>, Failure> {
+        let mut heard = Vec::new();
+        for network in networks {
+            for channel in &network.channels {
+                if known::announcing(trackers, network, &channel.name).is_none() {
+                    continue;
+                }
+                let lines: Vec<Message> = self
+                    .live
+                    .get(&format!(
+                        "/api/irc/network/{}/channel/{}/history",
+                        network.id,
+                        channel_in_path(&channel.name)
+                    ))
+                    .await?;
+                heard.push((network.id, channel.name.clone(), lines));
+            }
+        }
+        Ok(heard)
+    }
+
+    /// Count the lines `heard` holds that no pattern of their tracker's reads.
+    fn counted(
+        &self,
+        networks: &[Network],
+        trackers: &[Tracker],
+        heard: &[(i64, String, Vec<Message>)],
+    ) -> Result<(), Failure> {
+        let mut tally = self.tally.lock().unwrap_or_else(PoisonError::into_inner);
+        for (id, channel, lines) in heard {
+            let Some(network) = networks.iter().find(|network| network.id == *id) else {
+                continue;
+            };
+            let Some(tracker) = known::announcing(trackers, network, channel) else {
+                continue;
+            };
+            let Some(announced) = tracker.channel(channel) else {
+                continue;
+            };
+            let patterns =
+                Patterns::of(&tracker.name, announced).map_err(|why| self.live.refused(&why))?;
+            tally.count((&network.name, channel), announced, &patterns, lines);
+        }
+        Ok(())
+    }
+
+    /// Keep the line the newest match was announced with, where the live instance still
+    /// holds it.
+    async fn keep_last(
+        &self,
+        trackers: &[Tracker],
+        heard: &[(i64, String, Vec<Message>)],
+    ) -> Result<(), Failure> {
+        let releases = self.releases(Some(1)).await?;
+        let Some(newest) = releases
+            .iter()
+            .find(|release| release.filter_status == released::APPROVED)
+        else {
+            return Ok(());
+        };
+        let Some(tracker) = trackers.iter().find(|tracker| {
+            tracker.named(&newest.indexer.identifier) || tracker.named(&newest.indexer.name)
+        }) else {
+            return Ok(());
+        };
+        let channels: Vec<(String, Vec<Message>)> = heard
+            .iter()
+            .map(|(_, channel, lines)| (channel.clone(), lines.clone()))
+            .collect();
+        let Some(line) = heard::line_of(tracker, &channels, &newest.name) else {
+            return Ok(());
+        };
+        let matched = AnnounceLastMatched {
+            line: line.msg.clone(),
+            tracker: tracker.name.clone(),
+            filter: newest.filter.clone(),
+            at: instant::seconds(&newest.timestamp).unwrap_or_default(),
+        };
+        let mut held = self.kept.read().await;
+        if held.last_matched.as_ref() == Some(&matched) {
+            return Ok(());
+        }
+        held.last_matched = Some(matched);
+        self.kept.write(&held).await.map_err(|why| {
+            self.live
+                .refused(&format!("the line last matched could not be kept: {why}"))
+        })
+    }
+
+    /// The release log, newest first, as far back as `filters` need, or `pages` pages.
+    async fn releases(&self, pages: Option<usize>) -> Result<Vec<Release>, Failure> {
+        self.releases_for(&[], &[], pages).await
+    }
+
+    async fn releases_for(
+        &self,
+        filters: &[Filter],
+        windows: &[Option<window::Window>],
+        pages: Option<usize>,
+    ) -> Result<Vec<Release>, Failure> {
+        let mut releases: Vec<Release> = Vec::new();
+        let mut cursor = 0;
+        let mut asked = 0;
+        loop {
+            let page: Releases = self
+                .live
+                .get(&format!(
+                    "/api/release?limit={}&cursor={cursor}",
+                    released::PAGE
+                ))
+                .await?;
+            let full = page.data.len() >= released::PAGE;
+            releases.extend(page.data);
+            asked += 1;
+            let done = !full
+                || page.next_cursor <= 0
+                || releases.len() >= released::MOST
+                || pages.is_some_and(|pages| asked >= pages)
+                || (pages.is_none() && released::reaches_back(&releases, filters, windows));
+            if done {
+                return Ok(releases);
+            }
+            cursor = page.next_cursor;
+        }
+    }
+
+    /// Each filter the live instance holds, whole, beside what the adapter reads of it.
+    async fn live_filters(&self) -> Result<Vec<Filter>, Failure> {
+        let listed: Vec<Listed> = self.live.get("/api/filters").await?;
+        let mut filters = Vec::with_capacity(listed.len());
+        for one in listed {
+            filters.push(self.live.get(&format!("/api/filters/{}", one.id)).await?);
+        }
+        Ok(filters)
+    }
+
+    /// The decider, holding what the live instance holds now.
+    async fn mirrored(&self) -> Result<Mirrored, Failure> {
+        let token = self.decided.token().ok_or_else(|| {
+            self.decider
+                .refused("the token the decider calls back with is not written")
+        })?;
+        let hook = format!("{}{}/{token}", self.reached_at, decided::PATH);
+        let operator = Operator::read(&self.live).await?;
+        let digest = operator.digest(&hook);
+        let mut held = self.mirrored.lock().await;
+        if let Some(mirrored) = held.as_ref().filter(|mirrored| mirrored.from == digest) {
+            return Ok(mirrored.clone());
+        }
+        let mirrored = mirror::mirror(&self.decider, &operator, &hook).await?;
+        *held = Some(mirrored.clone());
+        Ok(mirrored)
+    }
+
+    /// The decision on `replayed`, by the decider.
+    async fn decide(&self, replayed: &AnnounceReplay) -> Result<AnnounceDecision, Failure> {
+        let (_, _, trackers) = self.known().await?;
+        let Some(tracker) = trackers
+            .iter()
+            .find(|tracker| tracker.named(&replayed.tracker))
+        else {
+            return Ok(AnnounceDecision::Unparsed);
+        };
+        let Some(announced) = tracker.channels.first() else {
+            return Ok(AnnounceDecision::Unparsed);
+        };
+        let lines: Vec<&str> = replayed.line.lines().collect();
+        if lines.len() != announced.lines.len().max(1) {
+            return Ok(AnnounceDecision::Unparsed);
+        }
+        let mirrored = self.mirrored().await?;
+        if let Some(asked) = replayed.filter.as_deref() {
+            if !mirrored.filters.iter().any(|filter| filter.name == asked) {
+                return Err(self
+                    .live
+                    .refused(&format!("autobrr holds no filter named {asked}")));
+            }
+        }
+        let network = mirror::network_of(&mirrored, tracker).ok_or_else(|| {
+            self.decider.refused(&format!(
+                "the decider holds no network {} announces on",
+                tracker.name
+            ))
+        })?;
+        let from = self
+            .log
+            .read()
+            .await
+            .map_err(|why| {
+                self.decider
+                    .refused(&format!("its log could not be read: {why}"))
+            })?
+            .len();
+        self.decided.open();
+        let decision = self
+            .replayed(
+                &lines,
+                network,
+                &announced.name,
+                from,
+                &mirrored,
+                Against {
+                    tracker: &tracker.name,
+                    identifier: &tracker.identifier,
+                    filter: replayed.filter.as_deref(),
+                },
+            )
+            .await;
+        self.decided.close();
+        decision
+    }
+
+    async fn replayed(
+        &self,
+        lines: &[&str],
+        network: i64,
+        channel: &str,
+        from: usize,
+        mirrored: &Mirrored,
+        against: Against<'_>,
+    ) -> Result<AnnounceDecision, Failure> {
+        let path = format!(
+            "/api/irc/network/{network}/channel/{}/announce/process",
+            channel_in_path(channel)
+        );
+        for line in lines {
+            self.decider
+                .tell(Method::Post, &path, Some(&json!({ "msg": line })))
+                .await?;
+        }
+        let started = tokio::time::Instant::now();
+        loop {
+            self.decided.told_within(replay::LOOK_EVERY).await;
+            let written = self.log.since(from).await.map_err(|why| {
+                self.decider
+                    .refused(&format!("its log could not be read: {why}"))
+            })?;
+            let seen = log::seen(&written);
+            let passed = started.elapsed() >= replay::BOUND;
+            if let Some(decision) = replay::decided(
+                &mirrored.filters,
+                &seen,
+                &self.decided.called(),
+                against,
+                passed,
+            ) {
+                return Ok(decision);
+            }
+        }
+    }
+
+    /// The live instance's download clients.
+    async fn downloaders(&self) -> Result<Vec<Downloader>, Failure> {
+        self.live.get("/api/downloaders").await
+    }
+
+    /// Write the operator's tracker keys where they differ from those last written.
+    async fn keys_written(&self, dry_run: bool) -> Result<bool, Failure> {
+        let written = lemonfiber_adapter_kit::upstream_in(&self.configuration)
+            .ok()
+            .and_then(|mut parts| parts.remove(keys::TRACKER_KEYS))
+            .unwrap_or_default();
+        let read = keys::read(&written).map_err(|why| self.live.refused(&why))?;
+        let (indexers, networks, trackers) = self.known().await?;
+        let ids: Vec<String> = indexers
+            .iter()
+            .map(|indexer| format!("{}:{}", indexer.identifier, indexer.id))
+            .collect();
+        let digest = destinations::digest_of(&self.key, &[written.as_str(), &ids.join(",")]);
+        let mut held = self.kept.read().await;
+        if held.keys == digest {
+            return Ok(false);
+        }
+        if dry_run {
+            return Ok(true);
+        }
+        keys::write(&self.live, &read, (&indexers, &networks, &trackers)).await?;
+        held.keys = digest;
+        self.kept.write(&held).await.map_err(|why| {
+            self.live
+                .refused(&format!("what was written could not be kept: {why}"))
+        })?;
+        Ok(true)
+    }
+}
+
+/// `channel` as autobrr's API names it in a path: without its `#`, every byte that is not
+/// a letter, a digit, `.`, `-` or `_` escaped.
+#[must_use]
+pub fn channel_in_path(channel: &str) -> String {
+    channel
+        .trim_start_matches('#')
+        .bytes()
+        .map(|byte| {
+            if byte.is_ascii_alphanumeric() || b".-_".contains(&byte) {
+                char::from(byte).to_string()
+            } else {
+                format!("%{byte:02X}")
+            }
+        })
+        .collect()
+}
+
+#[async_trait]
+impl Announcing for Autobrr {
+    async fn channels(&self) -> Result<Vec<AnnounceChannel>, Failure> {
+        let (_, networks, trackers) = self.known().await?;
+        Ok(networks
+            .iter()
+            .flat_map(|network| {
+                network
+                    .channels
+                    .iter()
+                    .map(move |channel| (network, channel))
+            })
+            .filter_map(|(network, channel)| {
+                let tracker = known::announcing(&trackers, network, &channel.name)?;
+                Some(AnnounceChannel {
+                    network: network.name.clone(),
+                    name: channel.name.clone(),
+                    tracker: tracker.name.clone(),
+                    state: if network.connected && channel.monitoring {
+                        AnnounceChannelState::Connected
+                    } else {
+                        AnnounceChannelState::Disconnected
+                    },
+                    last_line: channel.last_announce.as_deref().and_then(instant::seconds),
+                })
+            })
+            .collect())
+    }
+
+    async fn filters(&self) -> Result<Vec<AnnounceFilter>, Failure> {
+        let filters = self.live_filters().await?;
+        let now = instant::now();
+        let windows: Vec<_> = filters
+            .iter()
+            .map(|filter| window::of(filter, now, 0))
+            .collect();
+        let releases = self.releases_for(&filters, &windows, None).await?;
+        let downloaders = self.downloaders().await?;
+        Ok(released::filters(&filters, &releases, &downloaders, now))
+    }
+
+    async fn held(&self) -> Result<Vec<HeldMatch>, Failure> {
+        let releases = self.releases_for(&[], &[], None).await?;
+        Ok(released::held(&releases))
+    }
+
+    async fn unparsed(&self) -> Result<AnnounceUnparsed, Failure> {
+        let (_, networks, trackers) = self.known().await?;
+        let heard = self.heard(&networks, &trackers).await?;
+        self.counted(&networks, &trackers, &heard)?;
+        let lines = self
+            .tally
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .unread();
+        Ok(AnnounceUnparsed { lines })
+    }
+
+    async fn destinations(&self) -> Result<Vec<AnnounceDestination>, Failure> {
+        let held = self.kept.read().await;
+        let mut answered = Vec::new();
+        for downloader in self.downloaders().await? {
+            if !held.destinations.contains_key(&downloader.name) {
+                continue;
+            }
+            let body = serde_json::to_value(&downloader).unwrap_or(Value::Null);
+            let tested = self
+                .live
+                .answered(Method::Post, "/api/downloaders/test", &body)
+                .await?;
+            let credential = if tested.is_success() {
+                CredentialTaken::Accepted
+            } else {
+                let why = serde_json::from_str::<Value>(&tested.body)
+                    .ok()
+                    .and_then(|said| {
+                        said.get("message")
+                            .and_then(Value::as_str)
+                            .map(released::scrubbed)
+                    })
+                    .unwrap_or_else(|| format!("autobrr answered {}", tested.status));
+                CredentialTaken::Refused { why }
+            };
+            answered.push(AnnounceDestination {
+                name: downloader.name,
+                credential,
+            });
+        }
+        Ok(answered)
+    }
+
+    async fn reload(&self) -> Result<Vec<AnnounceFilter>, Failure> {
+        self.filters().await
+    }
+
+    async fn replay(&self, replayed: &AnnounceReplay) -> Result<AnnounceDecision, Failure> {
+        let _replaying = self.replaying.lock().await;
+        self.decide(replayed).await
+    }
+
+    async fn last_matched(&self) -> Result<Option<AnnounceLastMatched>, Failure> {
+        let _keeping = self.keeping.lock().await;
+        let (_, networks, trackers) = self.known().await?;
+        let heard = self.heard(&networks, &trackers).await?;
+        self.keep_last(&trackers, &heard).await?;
+        Ok(self.kept.read().await.last_matched)
+    }
+
+    async fn use_destinations(&self, given: &AnnounceDestinations) -> Result<Handed, Failure> {
+        let written: Vec<Downloader> = given
+            .destinations
+            .iter()
+            .map(destinations::downloader)
+            .collect::<Result<_, _>>()
+            .map_err(|why| self.live.refused(&why))?;
+        let _keeping = self.keeping.lock().await;
+        let held = self.downloaders().await?;
+        let keys_changed = self.keys_written(given.dry_run).await?;
+        let mut kept = self.kept.read().await;
+        let plan = destinations::plan(&held, &written, &kept.destinations, &self.key)
+            .map_err(|why| self.live.refused(&why))?;
+        if given.dry_run || plan.is_empty() {
+            return Ok(if plan.is_empty() && !keys_changed {
+                Handed::Unchanged
+            } else {
+                Handed::Changed
+            });
+        }
+        for downloader in &written {
+            kept.destinations
+                .entry(downloader.name.clone())
+                .or_default();
+        }
+        self.kept.write(&kept).await.map_err(|why| {
+            self.live
+                .refused(&format!("what is written could not be kept: {why}"))
+        })?;
+        for (id, downloader) in &plan.replaced {
+            self.live
+                .tell(
+                    Method::Put,
+                    "/api/downloaders",
+                    Some(&destinations::body(downloader, Some(*id))),
+                )
+                .await?;
+        }
+        for downloader in &plan.added {
+            self.live
+                .tell(
+                    Method::Post,
+                    "/api/downloaders",
+                    Some(&destinations::body(downloader, None)),
+                )
+                .await?;
+        }
+        for id in &plan.removed {
+            self.live
+                .tell(Method::Delete, &format!("/api/downloaders/{id}"), None)
+                .await?;
+        }
+        kept = self.kept.read().await;
+        kept.destinations = written
+            .iter()
+            .map(|downloader| {
+                (
+                    downloader.name.clone(),
+                    destinations::digest(&self.key, downloader),
+                )
+            })
+            .collect();
+        self.kept.write(&kept).await.map_err(|why| {
+            self.live
+                .refused(&format!("what was written could not be kept: {why}"))
+        })?;
+        Ok(Handed::Changed)
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod testing;
+#[cfg(test)]
+mod tests;
