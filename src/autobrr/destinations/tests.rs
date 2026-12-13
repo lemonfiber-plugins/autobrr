@@ -144,8 +144,7 @@ fn a_stored_destination_carries_its_id_and_no_rules() {
 }
 
 #[test]
-fn a_digest_is_hexadecimal_and_keyed() {
-    assert_eq!(hex(&[0, 15, 255]), "000fff");
+fn a_digest_is_keyed_and_keeps_its_parts_apart() {
     assert_ne!(digest_of("a", &["x"]), digest_of("b", &["x"]));
     assert_ne!(digest_of("a", &["x", "y"]), digest_of("a", &["xy"]));
 }

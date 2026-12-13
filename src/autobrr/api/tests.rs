@@ -11,8 +11,7 @@ macro_rules! same {
     ($got:expr, $want:expr $(, $($said:tt)*)?) => {{
         let got: Result<_, Failure> = $got;
         let want: Result<_, Failure> = $want;
-        let mut pair = [&got, &want];
-        pair.swap(0, 1);
+        let _alike = [&got, &want];
         assert_eq!(format!("{:?}", got), format!("{:?}", want) $(, $($said)*)?)
     }};
 }
@@ -23,6 +22,7 @@ fn api(http: Arc<dyn Http>, directory: &Directory) -> Api {
             at: LIVE_AT.to_owned(),
             service: "autobrr",
             scopes: &["filters:read"],
+            account: Account::Minted,
         },
         http,
         directory.path(),
@@ -126,6 +126,73 @@ async fn a_refusal_says_autobrrs_own_message_or_its_status() {
             service: "autobrr".to_owned(),
             detail: "the database is locked".to_owned()
         })
+    );
+}
+
+#[tokio::test]
+async fn a_refusal_quoting_an_address_says_neither_its_account_nor_its_query() {
+    let directory = Directory::new();
+    credential(directory.path(), &[]);
+    let said = "{\"message\":\"could not reach http://fake-user:fake-secret@qbittorrent:8080/add?passkey=fake-key\"}";
+    let http = Fake::by_path(vec![
+        ("/api/auth/onboard", Answer::reply(204, "")),
+        ("/api/auth/login", Answer::reply(500, said)),
+    ]);
+    let refused: Result<Value, Failure> = api(http, &directory).get("/api/filters").await;
+    let Err(Failure::Refused { detail, .. }) = refused else {
+        unreachable!("{refused:?}");
+    };
+    assert_eq!(detail, "could not reach http://…@qbittorrent:8080/add?…");
+}
+
+#[tokio::test]
+async fn an_account_the_adapter_cannot_make_for_want_of_randomness_is_refused() {
+    let directory = Directory::new();
+    let made = Api::new(
+        Instance {
+            at: LIVE_AT.to_owned(),
+            service: "autobrr-decider",
+            scopes: &["filters:write"],
+            account: Account::Made {
+                file: "made.json",
+                random: Arc::new(crate::autobrr::testing::Exhausted),
+            },
+        },
+        Fake::always(Answer::reply(204, "")),
+        directory.path(),
+    );
+    let refused: Result<Value, Failure> = made.get("/api/filters").await;
+    assert!(
+        matches!(refused, Err(Failure::Refused { detail, .. }) if detail.contains("no randomness"))
+    );
+    assert!(!directory.path().join("made.json").exists());
+}
+
+#[tokio::test]
+async fn a_kept_account_the_adapter_did_not_write_is_refused_and_kept() {
+    let directory = Directory::new();
+    let kept = directory.path().join("made.json");
+    assert!(std::fs::write(&kept, "not an account").is_ok());
+    let made = Api::new(
+        Instance {
+            at: LIVE_AT.to_owned(),
+            service: "autobrr-decider",
+            scopes: &["filters:write"],
+            account: Account::Made {
+                file: "made.json",
+                random: Arc::new(crate::autobrr::testing::Fixed(1)),
+            },
+        },
+        Fake::always(Answer::reply(204, "")),
+        directory.path(),
+    );
+    let refused: Result<Value, Failure> = made.get("/api/filters").await;
+    assert!(
+        matches!(refused, Err(Failure::Refused { detail, .. }) if detail.contains("not one the adapter wrote"))
+    );
+    assert_eq!(
+        std::fs::read_to_string(&kept).ok().as_deref(),
+        Some("not an account")
     );
 }
 

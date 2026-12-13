@@ -78,6 +78,7 @@ dependencies = [
  "lemonfiber-fixtures",
  "lemonfiber-plugin",
  "lemonfiber-ports",
+ "lemonfiber-random",
  "regex",
  "reqwest",
  "serde",

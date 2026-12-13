@@ -24,20 +24,27 @@ says how the catalogue pins this repository and how lemonfiber carries it.
 
 - **The plugin id is the service's id** (`ARCH-R266`).
 - **A replay grabs nothing** (`ARCH-R531`). It is decided by the decider, which holds
-  the operator's indexers with a stand-in for every setting, every network enabled with
-  no password, account or invite command and reaching nothing outside the stack, and
-  every filter with its actions replaced by one call back to the adapter naming the
-  filter by its place, holding no cap, delay, external check, duplicate profile or
-  smart-episode check. The decider holds no download client, and no test may give it
-  one.
+  the operator's indexers with a stand-in for every setting, and every filter with its
+  actions replaced by one call back to the adapter naming the filter by its place,
+  holding no cap, delay, external check, duplicate profile or smart-episode check. The
+  decider holds no download client, and no test may give it one.
+- **The decider joins no tracker's IRC.** Every network it holds is enabled under its
+  tracker's server, as autobrr reads lines only on a running network and finds the
+  tracker by its server, but with a stand-in nick, no password, account or invite
+  command, and a bouncer on the decider's own loopback where nothing listens, so it
+  connects nowhere. Every rehearsal is held inside the stack, publishing and reaching
+  nothing.
+- **The decider is signed in to with an account of its own**, which the adapter makes
+  from the system's randomness and keeps owner-only in its configuration directory;
+  nothing of the live instance's account reaches it.
 - **Every call the decider makes back proves itself with the token in its path**, the
   `decided_token` the core writes to the adapter's `upstream.json`, compared in constant
   time, and is heard only while a replay waits for it; its body is never read.
 - **No tracker key is said back.** The operator's tracker keys, the secret
   `tracker-keys`, are written into autobrr and never logged, echoed or named in a
   refusal by their value; a refusal names a line by its number, or an indexer and a
-  setting. Every reason the adapter passes on from autobrr has each address's query
-  stripped.
+  setting. Every reason and refusal the adapter passes on from autobrr has each
+  address's userinfo and query stripped.
 - **lemonfiber touches only what it added.** A download client the operator added in
   autobrr is never replaced or removed; the adapter keeps, owner-only, the names of
   those it added.

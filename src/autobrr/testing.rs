@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use lemonfiber_fixtures::http::Fake;
 use lemonfiber_ports::http::{Http, Method, Request, Response};
@@ -19,6 +19,27 @@ pub const KEY: &str = "fake-plugin-key";
 /// The account lemonfiber minted, as the core writes it.
 pub const USERNAME: &str = "fake-user";
 pub const PASSWORD: &str = "fake-password";
+
+/// The byte the decider's account is made from, every one of its password's.
+pub const DECIDER_BYTE: u8 = 0x5a;
+
+/// Randomness that is every time the one byte it holds, or none where it holds none.
+pub struct Fixed(pub u8);
+
+impl lemonfiber_ports::random::Random for Fixed {
+    fn bytes(&self, n: usize) -> Option<Vec<u8>> {
+        Some(vec![self.0; n])
+    }
+}
+
+/// Randomness the system could not give.
+pub struct Exhausted;
+
+impl lemonfiber_ports::random::Random for Exhausted {
+    fn bytes(&self, _n: usize) -> Option<Vec<u8>> {
+        None
+    }
+}
 
 /// The token the decider calls back with.
 pub const TOKEN: &str = "fake-decided-token";
@@ -99,6 +120,7 @@ pub type Judge = Arc<dyn Fn(&str, &str) -> Result<(), String> + Send + Sync>;
 #[derive(Default)]
 pub struct State {
     pub onboarded: bool,
+    pub account: Option<(String, String)>,
     pub keys: Vec<(i64, String)>,
     pub indexers: Vec<Value>,
     pub networks: Vec<Value>,
@@ -122,7 +144,7 @@ impl State {
 pub struct Simulated {
     pub state: Mutex<State>,
     pub judge: Mutex<Option<Judge>>,
-    pub decided: OnceLock<Arc<Decided>>,
+    pub decided: Mutex<Option<Arc<Decided>>>,
     pub log: Option<PathBuf>,
     pub quiet: std::sync::atomic::AtomicBool,
 }
@@ -132,7 +154,7 @@ impl Simulated {
         Self {
             state: Mutex::new(State::default()),
             judge: Mutex::new(None),
-            decided: OnceLock::new(),
+            decided: Mutex::new(None),
             log,
             quiet: std::sync::atomic::AtomicBool::new(false),
         }
@@ -195,10 +217,17 @@ impl Simulated {
             }
             (Method::Post, ["auth", "onboard"]) => {
                 state.onboarded = true;
+                state.account = Some((
+                    body["username"].as_str().unwrap_or_default().to_owned(),
+                    body["password"].as_str().unwrap_or_default().to_owned(),
+                ));
                 text(200, "")
             }
             (Method::Post, ["auth", "login"]) => {
-                if state.onboarded && body["username"] == USERNAME && body["password"] == PASSWORD {
+                let signed_in = state.account.as_ref().is_some_and(|(username, password)| {
+                    body["username"] == username.as_str() && body["password"] == password.as_str()
+                });
+                if signed_in {
                     Response {
                         status: 204,
                         headers: vec![(
@@ -391,7 +420,12 @@ impl Simulated {
         let Some((token, place)) = rest.split_once('/') else {
             return;
         };
-        if let (Some(decided), Ok(place)) = (self.decided.get(), place.parse()) {
+        let decided = self
+            .decided
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if let (Some(decided), Ok(place)) = (decided, place.parse()) {
             decided.heard(token, place);
         }
     }
@@ -537,6 +571,7 @@ pub fn irc() -> Value {
 pub fn operators(live: &Simulated) {
     let mut state = live.held();
     state.onboarded = true;
+    state.account = Some((USERNAME.to_owned(), PASSWORD.to_owned()));
     state.indexers.push(json!({
         "id": 1, "name": "IPTorrents", "identifier": "ipt", "enabled": true, "implementation": "irc",
         "base_url": "https://iptorrents.com/", "settings": { "passkey": PASSKEY }, "irc": irc()
@@ -603,7 +638,7 @@ impl Pair {
 /// instance's at `live` and the decider's at `decider`.
 pub fn autobrr(pair: &Pair, configuration: &Path, live: &Path, decider: &Path) -> Arc<Autobrr> {
     let autobrr = Arc::new(Autobrr::new(
-        &pair.http,
+        (&pair.http, Arc::new(Fixed(DECIDER_BYTE))),
         Places {
             live_at: LIVE_AT.to_owned(),
             live_directory: live.to_path_buf(),
@@ -614,7 +649,11 @@ pub fn autobrr(pair: &Pair, configuration: &Path, live: &Path, decider: &Path) -
         configuration,
         KEY.to_owned(),
     ));
-    let _ = pair.decider.decided.set(autobrr.decided());
+    *pair
+        .decider
+        .decided
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = Some(autobrr.decided());
     autobrr
 }
 

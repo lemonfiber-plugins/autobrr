@@ -14,7 +14,8 @@ what each filter has done and what it holds over autobrr's API, with a key it ma
 itself from the account lemonfiber minted. It hands autobrr the download clients and
 curators lemonfiber gives, and each tracker's key the operator enters once. A replayed
 line is decided by a second autobrr beside it that holds the operator's filters, calls
-back to the adapter instead of grabbing, and reaches nothing outside the stack.
+back to the adapter instead of grabbing, signs in with an account of its own, and
+reaches nothing outside the stack.
 
 ## What is here
 

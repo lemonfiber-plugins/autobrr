@@ -28,3 +28,42 @@ fn autobrr_starts_logging_at_info_from_the_file_it_reads_again() {
         Some("INFO")
     );
 }
+
+#[test]
+fn every_rehearsal_is_held_inside_the_stack_publishing_and_reaching_nothing() {
+    let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/plugin.toml"))
+        .unwrap_or_default();
+    let manifest: toml::Table = text.parse().unwrap_or_default();
+    let services: Vec<&toml::Table> = manifest
+        .get("service")
+        .and_then(toml::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(toml::Value::as_table)
+        .collect();
+    let named = |id: &str| {
+        services
+            .iter()
+            .find(|service| service.get("id").and_then(toml::Value::as_str) == Some(id))
+            .copied()
+    };
+    for rehearsal in services
+        .iter()
+        .filter_map(|service| service.get("rehearsal"))
+        .filter_map(|rehearsal| rehearsal.get("service"))
+        .filter_map(toml::Value::as_str)
+    {
+        let sibling = named(rehearsal);
+        let held = sibling
+            .and_then(|sibling| sibling.get("network"))
+            .and_then(|network| network.get("internal"))
+            .and_then(toml::Value::as_bool);
+        assert_eq!(held, Some(true), "{rehearsal} is not held inside the stack");
+        for open in ["port", "publish", "reaches", "asks_for", "egress"] {
+            assert!(
+                sibling.is_some_and(|sibling| !sibling.contains_key(open)),
+                "{rehearsal} declares {open}"
+            );
+        }
+    }
+}

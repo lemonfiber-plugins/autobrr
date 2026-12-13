@@ -6,6 +6,7 @@ pub mod api;
 pub mod decided;
 pub mod destinations;
 pub mod heard;
+pub mod hex;
 pub mod instant;
 pub mod kept;
 pub mod keys;
@@ -15,6 +16,7 @@ pub mod log;
 pub mod mirror;
 pub mod released;
 pub mod replay;
+pub mod scrub;
 pub mod window;
 pub mod wire;
 
@@ -24,6 +26,7 @@ use std::sync::{Arc, Mutex as Held, PoisonError};
 use async_trait::async_trait;
 use lemonfiber_adapter_kit::shared::Shared;
 use lemonfiber_ports::http::{Http, Method};
+use lemonfiber_ports::random::Random;
 use lemonfiber_ports::service::{
     AnnounceChannel, AnnounceChannelState, AnnounceDecision, AnnounceDestination,
     AnnounceDestinations, AnnounceFilter, AnnounceLastMatched, AnnounceReplay, AnnounceUnparsed,
@@ -32,7 +35,7 @@ use lemonfiber_ports::service::{
 use serde_json::{json, Value};
 use tokio::sync::Mutex;
 
-use api::{Api, Instance};
+use api::{Account, Api, Instance};
 use decided::Decided;
 use heard::{Patterns, Tally};
 use kept::Kept;
@@ -56,6 +59,9 @@ pub const LIVE_SCOPES: &[&str] = &[
     "irc:write",
     "releases:read",
 ];
+
+/// The file the decider's account is kept in, in the adapter's configuration directory.
+pub const DECIDER_ACCOUNT: &str = "decider-account.json";
 
 /// The scopes the adapter's key on the decider holds.
 pub const DECIDER_SCOPES: &[&str] = &["filters:write", "indexers:write", "irc:write"];
@@ -93,25 +99,39 @@ pub struct Autobrr {
 }
 
 impl Autobrr {
-    /// The two autobrrs `places` names, asked through `http`, signed in to with the
-    /// account the core wrote to `configuration`, the adapter's own directory, under the
-    /// plugin's `key`.
+    /// The two autobrrs `places` names, asked through `http`, under the plugin's `key`:
+    /// the live one signed in to with the account the core wrote to `configuration`, the
+    /// adapter's own directory, and the decider with one the adapter makes from `random`
+    /// and keeps there.
     #[must_use]
-    pub fn new(http: &Arc<dyn Http>, places: Places, configuration: &Path, key: String) -> Self {
-        let instance = |at: String, service, scopes| Instance {
-            at,
-            service,
-            scopes,
-        };
+    pub fn new(
+        (http, random): (&Arc<dyn Http>, Arc<dyn Random>),
+        places: Places,
+        configuration: &Path,
+        key: String,
+    ) -> Self {
         let decider_directory = Shared::at(&places.decider_directory);
         Self {
             live: Api::new(
-                instance(places.live_at, LIVE, LIVE_SCOPES),
+                Instance {
+                    at: places.live_at,
+                    service: LIVE,
+                    scopes: LIVE_SCOPES,
+                    account: Account::Minted,
+                },
                 Arc::clone(http),
                 configuration,
             ),
             decider: Api::new(
-                instance(places.decider_at, DECIDER, DECIDER_SCOPES),
+                Instance {
+                    at: places.decider_at,
+                    service: DECIDER,
+                    scopes: DECIDER_SCOPES,
+                    account: Account::Made {
+                        file: DECIDER_ACCOUNT,
+                        random,
+                    },
+                },
                 Arc::clone(http),
                 configuration,
             ),
@@ -556,7 +576,7 @@ impl Announcing for Autobrr {
                     .and_then(|said| {
                         said.get("message")
                             .and_then(Value::as_str)
-                            .map(released::scrubbed)
+                            .map(scrub::scrubbed)
                     })
                     .unwrap_or_else(|| format!("autobrr answered {}", tested.status));
                 CredentialTaken::Refused { why }

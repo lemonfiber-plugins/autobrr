@@ -12,6 +12,7 @@ use std::collections::BTreeSet;
 use lemonfiber_ports::service::{AnnounceFilter, HeldBecause, HeldMatch};
 
 use super::instant;
+use super::scrub::scrubbed;
 use super::window::{self, Window, COUNTED};
 use super::wire::{Downloader, Filter, Release};
 
@@ -182,29 +183,6 @@ pub fn held(releases: &[Release]) -> Vec<HeldMatch> {
             },
         })
         .collect()
-}
-
-/// `said`, each address in it stripped of its query, where a tracker's key travels.
-#[must_use]
-pub fn scrubbed(said: &str) -> String {
-    let mut kept = String::with_capacity(said.len());
-    let mut in_query = false;
-    for character in said.chars() {
-        if in_query {
-            if character.is_whitespace() || matches!(character, '"' | '\'' | ')' | ']' | '>') {
-                in_query = false;
-            } else {
-                continue;
-            }
-        }
-        if character == '?' {
-            in_query = true;
-            kept.push_str("?…");
-            continue;
-        }
-        kept.push(character);
-    }
-    kept
 }
 
 #[cfg(test)]

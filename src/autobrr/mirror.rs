@@ -1,12 +1,15 @@
 //! The operator's indexers, networks and filters, mirrored from autobrr into the decider.
 //!
 //! The decider holds every indexer with a stand-in for each of its settings, so no real
-//! key reaches it; every network enabled and with no password, nickserv account or invite
-//! command, so it reaches nothing it could sign in to and, held inside the stack, nothing
-//! at all; and every filter with its actions replaced by one webhook to the adapter naming
-//! the filter by its place, holding no cap, no delay, no external check, no duplicate
-//! profile and no smart-episode check, each of which would hold the decider's own replays
-//! against one another.
+//! key reaches it, and every filter with its actions replaced by one webhook to the
+//! adapter naming the filter by its place, holding no cap, no delay, no external check,
+//! no duplicate profile and no smart-episode check, each of which would hold the
+//! decider's own replays against one another.
+//!
+//! It holds every network enabled, as autobrr reads a line only on a network it has
+//! started, and under its server, as autobrr finds a tracker by its server; but with a
+//! stand-in nick, no password, account or invite command, and a bouncer on the decider's
+//! own loopback where nothing listens, so it never connects to the server it names.
 
 use serde_json::{json, Map, Value};
 use sha2::{Digest as _, Sha256};
@@ -18,8 +21,13 @@ use super::api::Api;
 use super::known::Tracker;
 use super::wire::{Filter, Indexer, Network};
 
-/// What every setting of an indexer the decider holds is set to.
+/// What every setting of an indexer the decider holds, and the nick of every network it
+/// holds, is set to.
 pub const STAND_IN: &str = "decider";
+
+/// Where every network the decider holds connects instead of its server: a port on the
+/// decider's own loopback where nothing listens.
+pub const NOWHERE: &str = "127.0.0.1:9";
 
 /// The lists a filter is stored with, each sent empty where the operator's filter holds
 /// none, as autobrr takes a filter whole.
@@ -148,7 +156,7 @@ impl Operator {
             .map(|(_, whole)| without(whole, &["downloads", "created_at", "updated_at"]))
             .collect();
         let held = json!([hook, indexers, networks, filters]).to_string();
-        super::destinations::hex(&Sha256::digest(held.as_bytes()))
+        super::hex::hex(&Sha256::digest(held.as_bytes()))
     }
 }
 
@@ -228,8 +236,9 @@ pub fn mirrored_indexer(indexer: &Indexer) -> Value {
     })
 }
 
-/// The operator's network `network`, as the decider holds it: enabled, and holding no
-/// password, account or invite command.
+/// The operator's network `network`, as the decider holds it: enabled under its server,
+/// connecting nowhere, and holding a stand-in nick and no password, account or invite
+/// command.
 #[must_use]
 pub fn mirrored_network(network: &Network) -> Value {
     let channels: Vec<Value> = network
@@ -253,12 +262,12 @@ pub fn mirrored_network(network: &Network) -> Value {
         "port": network.port,
         "tls": network.tls,
         "tls_skip_verify": false,
-        "nick": network.nick,
+        "nick": STAND_IN,
         "pass": "",
         "auth": { "mechanism": "NONE" },
         "invite_command": "",
-        "use_bouncer": false,
-        "bouncer_addr": "",
+        "use_bouncer": true,
+        "bouncer_addr": NOWHERE,
         "bot_mode": network.bot_mode,
         "use_proxy": false,
         "channels": channels,

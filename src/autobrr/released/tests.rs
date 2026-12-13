@@ -12,16 +12,6 @@ fn filter(id: i64, name: &str) -> Filter {
 }
 
 #[test]
-fn a_query_is_stripped_from_every_address_said() {
-    assert_eq!(
-        scrubbed("Post \"http://x/a?passkey=fake\": refused"),
-        "Post \"http://x/a?…\": refused"
-    );
-    assert_eq!(scrubbed("at http://x/?a=1&b=2 then"), "at http://x/?… then");
-    assert_eq!(scrubbed("nothing to strip"), "nothing to strip");
-}
-
-#[test]
 fn autobrrs_zone_is_read_from_its_newest_action_or_is_utc() {
     let held = releases(json!([
         { "id": 1, "name": "r", "filter": "f", "filter_status": "FILTER_APPROVED", "indexer": { "name": "i", "identifier": "i" },

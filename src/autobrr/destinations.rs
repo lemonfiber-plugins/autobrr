@@ -13,7 +13,6 @@
 //! than written over.
 
 use std::collections::BTreeMap;
-use std::fmt::Write as _;
 
 use lemonfiber_ports::service::{AnnounceTarget, Credential};
 use serde_json::Value;
@@ -132,19 +131,7 @@ pub fn digest_of(key: &str, parts: &[&str]) -> String {
         hasher.update([0]);
         hasher.update(part.as_bytes());
     }
-    hex(&hasher.finalize())
-}
-
-/// `bytes`, two lowercase hexadecimal digits each.
-#[must_use]
-pub fn hex(bytes: &[u8]) -> String {
-    bytes.iter().fold(
-        String::with_capacity(bytes.len() * 2),
-        |mut written, byte| {
-            let _ = write!(written, "{byte:02x}");
-            written
-        },
-    )
+    super::hex::hex(&hasher.finalize())
 }
 
 /// Whether autobrr's `held` is `written` as far as autobrr answers it.

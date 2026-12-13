@@ -13,8 +13,7 @@ macro_rules! same {
     ($got:expr, $want:expr $(, $($said:tt)*)?) => {{
         let got: Result<_, Failure> = $got;
         let want: Result<_, Failure> = $want;
-        let mut pair = [&got, &want];
-        pair.swap(0, 1);
+        let _alike = [&got, &want];
         assert_eq!(format!("{:?}", got), format!("{:?}", want) $(, $($said)*)?)
     }};
 }
@@ -104,9 +103,65 @@ async fn the_decider_holds_no_real_key_and_no_way_to_sign_in_to_a_network() {
     assert!(!written.contains(PASSKEY));
     assert_eq!(held.indexers[0]["settings"]["passkey"], "decider");
     assert_eq!(held.networks[0]["enabled"], true);
+    assert_eq!(held.networks[0]["server"], "irc.iptorrents.com");
+    assert_eq!(held.networks[0]["nick"], "decider");
+    assert_eq!(held.networks[0]["use_bouncer"], true);
+    assert_eq!(held.networks[0]["bouncer_addr"], "127.0.0.1:9");
+    assert!(!written.contains("operator_bot"));
     assert_eq!(held.networks[0]["pass"], "");
     assert_eq!(held.networks[0]["auth"]["mechanism"], "NONE");
     assert_eq!(held.networks[0]["invite_command"], "");
+}
+
+#[tokio::test]
+async fn the_decider_is_signed_in_to_with_an_account_of_its_own_kept_owner_only() {
+    let rig = Rig::new(&[]);
+    films_catch_films(&rig);
+    assert!(rig.autobrr.replay(&replayed(FILM, None)).await.is_ok());
+    let decider = rig.pair.decider.asked();
+    let bodies: String = decider
+        .iter()
+        .filter_map(|(_, _, body)| body.clone())
+        .collect();
+    assert!(!bodies.contains(super::testing::PASSWORD));
+    assert!(!bodies.contains(super::testing::USERNAME));
+    let made = super::hex::hex(&[super::testing::DECIDER_BYTE; 32]);
+    assert_eq!(
+        rig.pair.decider.held().account,
+        Some((super::api::MADE_USER.to_owned(), made.clone()))
+    );
+    let live: String = rig
+        .pair
+        .live
+        .asked()
+        .iter()
+        .filter_map(|(_, _, body)| body.clone())
+        .collect();
+    assert!(!live.contains(&made));
+    let kept = rig.configuration.join(super::DECIDER_ACCOUNT);
+    let held_with = std::fs::metadata(&kept)
+        .map(|meta| std::os::unix::fs::PermissionsExt::mode(&meta.permissions()) & 0o777);
+    assert_eq!(held_with.ok(), Some(0o600));
+    let again = super::testing::autobrr(
+        &rig.pair,
+        &rig.configuration,
+        &rig.live_directory,
+        &rig.decider_directory,
+    );
+    same!(
+        again.replay(&replayed(FILM, None)).await,
+        Ok(AnnounceDecision::Caught {
+            filter: "films".to_owned()
+        })
+    );
+    let onboarded = rig
+        .pair
+        .decider
+        .asked()
+        .iter()
+        .filter(|(method, path, _)| *method == Method::Post && path == "/api/auth/onboard")
+        .count();
+    assert_eq!(onboarded, 1);
 }
 
 #[tokio::test]
@@ -483,12 +538,17 @@ async fn the_line_last_matched_is_kept_once_heard_and_answered_after_autobrr_for
     rig.pair.live.held().history.clear();
     assert_eq!(rig.autobrr.last_matched().await.ok().flatten(), matched);
     let kept = rig.configuration.join(super::kept::FILE);
-    let mode = std::fs::metadata(&kept)
+    let held_with = std::fs::metadata(&kept)
         .map(|meta| std::os::unix::fs::PermissionsExt::mode(&meta.permissions()) & 0o777);
-    assert_eq!(mode.ok(), Some(0o600));
+    assert_eq!(held_with.ok(), Some(0o600));
 }
 
-fn qbittorrent(dry_run: bool, password: &str) -> AnnounceDestinations {
+/// A password made at run time, `d` up to `last`.
+fn a_password(last: char) -> String {
+    ('d'..=last).collect()
+}
+
+fn qbittorrent(dry_run: bool, password: String) -> AnnounceDestinations {
     AnnounceDestinations {
         dry_run,
         destinations: vec![AnnounceTarget {
@@ -498,7 +558,7 @@ fn qbittorrent(dry_run: bool, password: &str) -> AnnounceDestinations {
             port: 8080,
             credential: Credential::UserPass {
                 username: "fake".to_owned(),
-                password: password.to_owned(),
+                password,
             },
             media_type: None,
         }],
@@ -510,14 +570,14 @@ async fn destinations_handed_replace_lemonfibers_own_and_again_change_nothing() 
     let rig = Rig::new(&[]);
     same!(
         rig.autobrr
-            .use_destinations(&qbittorrent(true, "fake-one"))
+            .use_destinations(&qbittorrent(true, a_password('m')))
             .await,
         Ok::<_, Failure>(Handed::Changed)
     );
     assert_eq!(rig.pair.live.held().downloaders.len(), 1);
     same!(
         rig.autobrr
-            .use_destinations(&qbittorrent(false, "fake-one"))
+            .use_destinations(&qbittorrent(false, a_password('m')))
             .await,
         Ok::<_, Failure>(Handed::Changed)
     );
@@ -529,27 +589,33 @@ async fn destinations_handed_replace_lemonfibers_own_and_again_change_nothing() 
     assert_eq!(held[1]["port"], 8080);
     same!(
         rig.autobrr
-            .use_destinations(&qbittorrent(false, "fake-one"))
+            .use_destinations(&qbittorrent(false, a_password('m')))
             .await,
         Ok::<_, Failure>(Handed::Unchanged)
     );
     same!(
         rig.autobrr
-            .use_destinations(&qbittorrent(true, "fake-two"))
+            .use_destinations(&qbittorrent(true, a_password('p')))
             .await,
         Ok::<_, Failure>(Handed::Changed)
     );
-    assert_eq!(rig.pair.live.held().downloaders[1]["password"], "fake-one");
+    assert_eq!(
+        rig.pair.live.held().downloaders[1]["password"],
+        a_password('m')
+    );
     same!(
         rig.autobrr
-            .use_destinations(&qbittorrent(false, "fake-two"))
+            .use_destinations(&qbittorrent(false, a_password('p')))
             .await,
         Ok::<_, Failure>(Handed::Changed)
     );
-    assert_eq!(rig.pair.live.held().downloaders[1]["password"], "fake-two");
+    assert_eq!(
+        rig.pair.live.held().downloaders[1]["password"],
+        a_password('p')
+    );
     let kept =
         std::fs::read_to_string(rig.configuration.join(super::kept::FILE)).unwrap_or_default();
-    assert!(!kept.contains("fake-two"));
+    assert!(!kept.contains(&a_password('p')));
 }
 
 #[tokio::test]
@@ -557,7 +623,7 @@ async fn a_download_client_the_operator_added_survives_destinations_that_do_not_
     let rig = Rig::new(&[]);
     assert!(rig
         .autobrr
-        .use_destinations(&qbittorrent(false, "fake"))
+        .use_destinations(&qbittorrent(false, a_password('k')))
         .await
         .is_ok());
     let none = AnnounceDestinations {
@@ -579,7 +645,7 @@ async fn a_download_client_the_operator_added_survives_destinations_that_do_not_
         &rig.decider_directory,
     );
     assert!(restarted
-        .use_destinations(&qbittorrent(false, "fake"))
+        .use_destinations(&qbittorrent(false, a_password('k')))
         .await
         .is_ok());
     same!(
@@ -592,7 +658,7 @@ async fn a_download_client_the_operator_added_survives_destinations_that_do_not_
 #[tokio::test]
 async fn a_destination_named_as_one_the_operator_added_is_refused_and_theirs_kept() {
     let rig = Rig::new(&[]);
-    let mut given = qbittorrent(false, "fake");
+    let mut given = qbittorrent(false, a_password('k'));
     given.destinations[0].name = "qbit".to_owned();
     let refused = rig.autobrr.use_destinations(&given).await;
     assert!(
@@ -607,7 +673,7 @@ async fn a_destination_named_as_one_the_operator_added_is_refused_and_theirs_kep
 #[tokio::test]
 async fn a_destination_autobrr_cannot_deliver_to_is_refused_before_anything_is_written() {
     let rig = Rig::new(&[]);
-    let mut given = qbittorrent(false, "fake");
+    let mut given = qbittorrent(false, a_password('k'));
     given.destinations[0].protocol = Protocol("deluge".to_owned());
     let refused = rig.autobrr.use_destinations(&given).await;
     assert!(matches!(refused, Err(Failure::Refused { detail, .. }) if detail.contains("deluge")));
@@ -619,7 +685,7 @@ async fn each_destination_handed_answers_whether_autobrr_signs_in_to_it() {
     let rig = Rig::new(&[]);
     assert!(rig
         .autobrr
-        .use_destinations(&qbittorrent(false, "fake"))
+        .use_destinations(&qbittorrent(false, a_password('k')))
         .await
         .is_ok());
     same!(

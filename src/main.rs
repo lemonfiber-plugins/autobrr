@@ -40,7 +40,7 @@ async fn serve(settings: &Settings) -> Result<(), String> {
     let web: Arc<dyn Http> =
         Arc::new(Web::new().map_err(|why| format!("no HTTP client could be made: {why}"))?);
     let autobrr = Arc::new(Autobrr::new(
-        &web,
+        (&web, Arc::new(lemonfiber_random::Os)),
         adapter::places(&settings.upstream),
         &settings.configuration,
         key.clone(),

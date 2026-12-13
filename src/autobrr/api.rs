@@ -1,15 +1,21 @@
 //! One autobrr, asked over its API with a key the adapter makes for itself.
 //!
 //! autobrr answers its API to a key it made, and makes one only for a signed-in user. The
-//! adapter signs in with the account lemonfiber minted, onboarding it where autobrr has
-//! no user yet, puts away every key it made before, makes one with only the scopes it
-//! asks with, and holds it in memory. A key autobrr no longer takes is made again, once.
+//! adapter signs in with the instance's account, onboarding it where autobrr has no user
+//! yet, puts away every key it made before, makes one with only the scopes it asks with,
+//! and holds it in memory. A key autobrr no longer takes is made again, once.
+//!
+//! The live instance's account is the one lemonfiber minted. The decider's is one the
+//! adapter makes for it alone, from the system's randomness, kept owner-only in the
+//! adapter's configuration directory, so nothing of the live instance's reaches it.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use lemonfiber_adapter_kit::shared::{Shared, SharedName};
 use lemonfiber_ports::http::{Http, Method, Request, Response};
+use lemonfiber_ports::random::Random;
 use lemonfiber_ports::service::Failure;
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
@@ -29,12 +35,21 @@ pub const USERNAME: &str = "username";
 /// The part of `upstream.json` holding that account's password.
 pub const PASSWORD: &str = "password";
 
+/// The user an account the adapter makes is named.
+pub const MADE_USER: &str = "lemonfiber";
+
+/// The bytes of randomness an account the adapter makes holds as its password.
+const MADE_BYTES: usize = 32;
+
+/// The mode an account the adapter makes is kept with: the owner's alone.
+const MADE_MODE: u32 = 0o600;
+
 /// The longest any one request to autobrr is waited for.
 const DEADLINE: Duration = Duration::from_secs(20);
 
 /// One autobrr: where it answers, what it is called in a failure, and the scopes the
 /// adapter's key on it holds.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Instance {
     /// Where it answers.
     pub at: String,
@@ -42,6 +57,22 @@ pub struct Instance {
     pub service: &'static str,
     /// The scopes the adapter's key holds.
     pub scopes: &'static [&'static str],
+    /// The account it is signed in to with.
+    pub account: Account,
+}
+
+/// The account an autobrr is signed in to with.
+#[derive(Clone)]
+pub enum Account {
+    /// The one lemonfiber minted, as the core last wrote it to `upstream.json`.
+    Minted,
+    /// One the adapter makes for it alone, from `random`, kept in the file `file`.
+    Made {
+        /// The file it is kept in, in the adapter's configuration directory.
+        file: &'static str,
+        /// Where its password comes from.
+        random: Arc<dyn Random>,
+    },
 }
 
 /// One autobrr, asked over its API.
@@ -206,7 +237,7 @@ impl Api {
         if let Some(key) = held.as_ref().filter(|key| Some(key.as_str()) != stale) {
             return Ok(key.clone());
         }
-        let (username, password) = self.account()?;
+        let (username, password) = self.account().await?;
         let account = json!({ "username": username, "password": password });
         let onboarding = self
             .sent(Method::Get, "/api/auth/onboard", Vec::new(), None)
@@ -275,8 +306,16 @@ impl Api {
         Ok(())
     }
 
+    /// The account it is signed in to with.
+    async fn account(&self) -> Result<(String, String), Failure> {
+        match &self.instance.account {
+            Account::Minted => self.minted(),
+            Account::Made { file, random } => self.made_account(file, random.as_ref()).await,
+        }
+    }
+
     /// The account lemonfiber minted, as the core last wrote it.
-    fn account(&self) -> Result<(String, String), Failure> {
+    fn minted(&self) -> Result<(String, String), Failure> {
         let parts = lemonfiber_adapter_kit::upstream_in(&self.configuration)
             .map_err(|_| self.unauthorised())?;
         let part = |name: &str| {
@@ -287,6 +326,50 @@ impl Api {
                 .ok_or_else(|| self.unauthorised())
         };
         Ok((part(USERNAME)?, part(PASSWORD)?))
+    }
+
+    /// The account the adapter made for this autobrr, kept in `file`, made now from
+    /// `random` where none is kept.
+    async fn made_account(
+        &self,
+        file: &str,
+        random: &dyn Random,
+    ) -> Result<(String, String), Failure> {
+        let kept = Shared::at(&self.configuration);
+        let name = SharedName::new(file).map_err(|why| self.refused(&why.to_string()))?;
+        let read = kept
+            .read(&name)
+            .await
+            .map_err(|why| self.refused(&format!("its account could not be read: {why}")))?;
+        if let Some(written) = read {
+            return serde_json::from_slice::<Value>(&written)
+                .ok()
+                .and_then(|written| {
+                    written
+                        .get(PASSWORD)
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                })
+                .filter(|password| !password.is_empty())
+                .map(|password| (MADE_USER.to_owned(), password))
+                .ok_or_else(|| {
+                    self.refused(&format!(
+                        "its account, kept in {file}, is not one the adapter wrote"
+                    ))
+                });
+        }
+        let password = random
+            .bytes(MADE_BYTES)
+            .filter(|bytes| bytes.len() == MADE_BYTES)
+            .map(|bytes| super::hex::hex(&bytes))
+            .ok_or_else(|| {
+                self.refused("the system gave no randomness to make its account with")
+            })?;
+        let written = json!({ USERNAME: MADE_USER, PASSWORD: password }).to_string();
+        kept.write(&name, written.into_bytes(), MADE_MODE)
+            .await
+            .map_err(|why| self.refused(&format!("its account could not be kept: {why}")))?;
+        Ok((MADE_USER.to_owned(), password))
     }
 
     async fn sent(
@@ -321,7 +404,7 @@ impl Api {
             .and_then(|said| {
                 said.get("message")
                     .and_then(Value::as_str)
-                    .map(str::to_owned)
+                    .map(super::scrub::scrubbed)
             })
             .unwrap_or_else(|| format!("it answered {}", answer.status));
         self.refused(&said)
