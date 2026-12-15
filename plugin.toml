@@ -16,7 +16,7 @@ description = "Grabs releases the moment a tracker announces them on IRC"
 without_it  = "Releases are found only when a search or an RSS feed comes round to them"
 upstream    = "https://github.com/autobrr/autobrr"
 license     = "GPL-2.0-or-later"
-forms       = ["dl", "full"]
+forms       = ["dl", "hunt", "tv", "movies", "music", "books", "auto", "full"]
 
 [[service]]
 id          = "autobrr"
