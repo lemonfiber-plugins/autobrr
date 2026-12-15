@@ -87,9 +87,10 @@ minted = true
 why    = "The token in the address the decider calls back to for each filter that caught a replayed line, which the adapter hears only with it"
 
 [[secret]]
-id    = "tracker-keys"
-of    = "autobrr-adapter"
-why   = "Your trackers' announce keys and IRC accounts, one line each as <indexer>.<setting>=<value>, which the adapter writes into autobrr and never says back"
+id            = "tracker-keys"
+of            = "autobrr-adapter"
+recorded_with = ""
+why           = "Your trackers' announce keys and IRC accounts, one line each as <indexer>.<setting>=<value>, which the adapter writes into autobrr and never says back"
 
 [[proof]]
 id      = "autobrr.answers"
