@@ -45,6 +45,8 @@ listens     = 7474
 health      = { kind = "http", path = "/api/healthz/liveness", timeout_s = 60 }
 criticality = "optional"
 memory_mib  = 250
+reaches     = ""
+asks_for    = "Nothing beyond this machine. On a network with no way out, it decides a replayed announce line against the filters autobrr holds, so nothing it decides is grabbed."
 config_path = "/config"
 user_mode   = "uid"
 network     = { internal = true }
