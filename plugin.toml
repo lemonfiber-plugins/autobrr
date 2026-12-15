@@ -35,6 +35,62 @@ asks_for    = "Joins each tracker's announce channel with the nick and key you g
 config_path = "/config"
 user_mode   = "uid"
 
+[[service]]
+id          = "autobrr-decider"
+name        = "autobrr decider"
+image       = "ghcr.io/autobrr/autobrr"
+digest      = "sha256:31e3bddf14c9e9ade98610b3f105626dbc67e99b9574e03f3c3866dac01f5fb4"
+tag         = "v1.92.0"
+listens     = 7474
+health      = { kind = "http", path = "/api/healthz/liveness", timeout_s = 60 }
+criticality = "optional"
+memory_mib  = 250
+config_path = "/config"
+user_mode   = "uid"
+network     = { internal = true }
+
+[[service]]
+id            = "autobrr-adapter"
+name          = "autobrr adapter"
+image         = "ghcr.io/lemonfiber-plugins/autobrr"
+digest        = "sha256:3bac8a42f6176dadd076bf521b00bb94fc2a68b19d73639da302635b97c2dc9d"
+tag           = "main-0474c0800632"
+criticality   = "enhancing"
+reaches       = ""
+asks_for      = "Nothing beyond this machine. It answers lemonfiber's release.announce contract in front of autobrr, beside it: it reads what autobrr watches and has done over its API, with a key it makes from the account lemonfiber minted, writes the destinations lemonfiber hands it and the operator's tracker keys into autobrr, and decides a replayed line on the decider beside it, which grabs nothing."
+config_path   = "/config"
+listens       = 8080
+speaks        = ["release.announce@1"]
+provides      = ["release.announce"]
+fronts        = "autobrr"
+shares_config = "/autobrr"
+rehearsal     = { service = "autobrr-decider", at = "/decider" }
+user_mode     = "uid"
+upstream      = { username = { secret = "account-username" }, password = { secret = "account-password" }, decided_token = { secret = "decided-token" }, tracker_keys = { secret = "tracker-keys" } }
+
+[[secret]]
+id     = "account-username"
+of     = "autobrr"
+minted = true
+why    = "The name of the account autobrr is onboarded with, which the adapter in front of it signs in as to make its key"
+
+[[secret]]
+id     = "account-password"
+of     = "autobrr"
+minted = "password"
+why    = "The password of the account autobrr is onboarded with, which the adapter in front of it signs in with to make its key"
+
+[[secret]]
+id     = "decided-token"
+of     = "autobrr-adapter"
+minted = true
+why    = "The token in the address the decider calls back to for each filter that caught a replayed line, which the adapter hears only with it"
+
+[[secret]]
+id    = "tracker-keys"
+of    = "autobrr-adapter"
+why   = "Your trackers' announce keys and IRC accounts, one line each as <indexer>.<setting>=<value>, which the adapter writes into autobrr and never says back"
+
 [[proof]]
 id      = "autobrr.answers"
 service = "autobrr"
