@@ -3,6 +3,7 @@ use lemonfiber_ports::service::{
     AnnounceChannel, AnnounceChannelState, AnnounceDecision, AnnounceReplay, AnnounceUncaught,
     Announcing as _, Failure, GrabCap, HeldBecause,
 };
+use lemonfiber_ports::Instant;
 use serde_json::{json, Value};
 
 use super::testing::{Rig, EPISODE, FILM, FILM_RELEASE, GARBLED, PASSKEY};
@@ -348,7 +349,7 @@ async fn channels_are_answered_by_network_name_and_tracker() {
             name: "#ipt.announce".to_owned(),
             tracker: "IPTorrents".to_owned(),
             state: AnnounceChannelState::Connected,
-            last_line: Some(1_797_193_872),
+            last_line: Some(Instant::from_seconds(1_797_193_872)),
         }])
     );
     rig.pair.live.held().networks[0]["connected"] = json!(false);
@@ -426,7 +427,10 @@ async fn filters_answer_their_cap_grabs_and_last_match_from_the_release_log() {
     );
     assert_eq!(filters[0].grabs, 1);
     assert!(filters[0].capped);
-    assert_eq!(filters[0].last_matched, Some(this_hour));
+    assert_eq!(
+        filters[0].last_matched.map(Instant::seconds),
+        u64::try_from(this_hour).ok()
+    );
     assert_eq!(filters[1].cap, None);
     assert_eq!(filters[1].grabs, 0);
     assert!(!filters[1].capped);
@@ -535,7 +539,7 @@ async fn the_line_last_matched_is_kept_once_heard_and_answered_after_autobrr_for
     );
     assert_eq!(
         matched.as_ref().map(|matched| matched.at),
-        Some(1_797_193_869)
+        Some(Instant::from_seconds(1_797_193_869))
     );
     assert_eq!(rig.autobrr.last_matched().await.ok().flatten(), matched);
     rig.pair.live.held().history.clear();

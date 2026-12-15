@@ -298,7 +298,7 @@ impl Autobrr {
             line: line.msg.clone(),
             tracker: tracker.name.clone(),
             filter: newest.filter.clone(),
-            at: instant::seconds(&newest.timestamp).unwrap_or_default(),
+            at: instant::instant(&newest.timestamp).unwrap_or_default(),
         };
         let mut held = self.what_is_kept().await?;
         if held.last_matched.as_ref() == Some(&matched) {
@@ -543,7 +543,7 @@ impl Announcing for Autobrr {
                     } else {
                         AnnounceChannelState::Disconnected
                     },
-                    last_line: channel.last_announce.as_deref().and_then(instant::seconds),
+                    last_line: channel.last_announce.as_deref().and_then(instant::instant),
                 })
             })
             .collect())
