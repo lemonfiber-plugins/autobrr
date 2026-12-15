@@ -2,6 +2,17 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use lemonfiber_ports::Instant;
+
+/// `written` as the instant it names, or none where it is Go's zero instant, no instant,
+/// or one before the epoch.
+#[must_use]
+pub fn instant(written: &str) -> Option<Instant> {
+    seconds(written)
+        .and_then(|seconds| u64::try_from(seconds).ok())
+        .map(Instant::from_seconds)
+}
+
 /// The year Go's zero instant falls in, which autobrr writes for an instant that never was.
 const ZERO_YEAR: i64 = 1;
 

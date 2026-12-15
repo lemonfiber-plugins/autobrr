@@ -117,7 +117,7 @@ pub fn filters(
                 last_matched: releases
                     .iter()
                     .filter(|release| matched_by(release, filter))
-                    .find_map(|release| instant::seconds(&release.timestamp)),
+                    .find_map(|release| instant::instant(&release.timestamp)),
             }
         })
         .collect()
