@@ -1,4 +1,4 @@
-# AGENTS.md — lemonfiber-plugins/template
+# AGENTS.md — lemonfiber-plugins/autobrr
 
 > **Start at the roadmap and board on [lemonfiber.app](https://lemonfiber.app),
 > rendered from the report of where every unreleased version stands. Then the
@@ -9,70 +9,60 @@
 
 ## What this repo is
 
-The plugin an author copies, and the **canonical home of the CI harness**.
-`lemonfiber-plugins/komga`, `lemonfiber-plugins/uptime-kuma`, `lemonfiber-plugins/plex` and the
-catalogue `lemonfiber/lemonfiber-plugins` carry
-byte-identical copies of `.github/reader/`, and the ones with a `harness` job fail
-when their copy drifts from this one. Change the harness here, then copy it out;
-changing it there fails.
-
-The plugin itself describes Kavita, and it describes something real on purpose:
-`F10-R7` asks for a template that validates and proves *unmodified*, and a
-template whose proofs are invented teaches an author to invent proofs.
-
-`bundled-part/` is the variant a first-party part of the stack starts from: one
-service, no adapter and no Python, its CI spec's `first-party-plugin` workflow.
-It describes SABnzbd as the stack carries it. `docs/development.md` says what a
-part's repository takes from it.
-
-`built-part/` is the variant for a part whose image lemonfiber builds from its
-upstream's, published and pinned by spec's `first-party-image` workflow. It
-describes Door, built from Caddy with the file capability taken off its binary.
+autobrr as a first-party lemonfiber plugin: `plugin.toml` and the adapter that speaks
+the `release.announce@1` contract in front of autobrr. What autobrr watches, what each
+filter has done and what it holds are read from autobrr's API; the destinations
+lemonfiber gives are written as autobrr's download clients; and a replayed line is
+decided by a second autobrr beside it, the decider, which grabs nothing. The adapter is
+the Rust crate at the root, built on `lemonfiber-adapter-kit` from the core at the
+commit `Cargo.toml` pins, into the image the `Dockerfile` builds. `release.yml`
+publishes that image from every commit on `main` and from the train's tag. The
+[bundle contract](https://github.com/lemonfiber/spec/blob/main/20-architecture/contracts/bundle.md)
+says how the catalogue pins this repository and how lemonfiber carries it.
 
 ## The rules you cannot break
 
-- **Nothing here executes.** A plugin is declarative data (`F3-R1`), and
-  contributed code is never run, under any opt-in (`F3-R6`). The Python under
-  `.github/reader/` is CI harness and is not part of what an operator installs:
-  it fetches the lemonfiber release `targets.toml` names, or builds the commit
-  of `main` it names, and asks it.
-- **The plugin is `plugin.toml` and `fixtures/`.** Proofs, claims and
-  contributions live in the manifest, not beside it: an installer reads one file,
-  and something the installer never reads cannot be what `F3-R4` refuses an
-  install over.
-- **The image is named by digest** (`F3-R8`). Moving the pin means re-recording
-  every fixture against the new image in the same change.
-- **A proof asserts a body, never only a status.** Docker's port proxy accepts
-  before anything inside is listening. The one exception is a refusal: a `401`
-  is not something a port proxy can produce.
-- **A proof that could not be run is unproven** (`F3-R5`), never a pass, and
-  no declaration excuses it (`F10-R16`). Failing as declared is its own
-  verdict, written apart from passed and failed and never counted as passed
-  (`F10-R13`).
-- **Sonar's ignores live in the SonarCloud project, never in a file here.**
-  Automatic analysis reads no issue ignore from the repository, so a repository
-  made from this one needs `docker:S8431` ignored on `**/Dockerfile*` in its
-  project's settings: every image is named by tag and digest (ADR-0025).
-- **No field beyond the contract's set.** A manifest carrying one is refused by
-  name rather than ignored (`ARCH-R84`).
-- **The format is lemonfiber's to describe, and nothing here describes it.**
-  `reader.py` carries no list of tables, fields, kinds, closed sets or capability
-  names, and decides no verdict: `F10-R2` forbids a second description of the
-  format, and every verdict CI reports is `lemonfiber plugin claims`'s own.
-
-## Checks
-
-```
-just ci
-```
-
-Every gate CI runs over the contents of this repository, in CI's order. The jobs
-it leaves out are named in the `justfile` beside the recipe, with what covers
-each. `just` lists the recipes it is made of.
-
-`proofs.json` is generated and committed; CI fails when the committed one is not
-what the run would write. `reader.py proofs` writes it on every run.
-
-## Before you open a PR
-
-`just ci` turns this clone's git hooks on as its first step.
+- **The plugin id is the service's id** (`ARCH-R266`).
+- **A replay grabs nothing** (`ARCH-R531`). It is decided by the decider, which holds
+  the operator's indexers with a stand-in for every setting, and every filter with its
+  actions replaced by one call back to the adapter naming the filter by its place,
+  holding no cap, delay, external check, duplicate profile or smart-episode check. The
+  decider holds no download client, and no test may give it one.
+- **The decider joins no tracker's IRC.** Every network it holds is enabled under its
+  tracker's server, as autobrr reads lines only on a running network and finds the
+  tracker by its server, but with a stand-in nick, no password, account or invite
+  command, and a bouncer on the decider's own loopback where nothing listens, so it
+  connects nowhere. Every rehearsal is held inside the stack, publishing and reaching
+  nothing, and every service on autobrr's image besides the live one is a rehearsal.
+- **Every autobrr runs as the operator's uid**, as the adapter does, so each reads the
+  owner-only files the adapter writes for it.
+- **The decider is signed in to with an account of its own**, which the adapter makes
+  from the system's randomness and keeps owner-only in its configuration directory;
+  nothing of the live instance's account reaches it.
+- **Every call the decider makes back proves itself with the token in its path**, the
+  `decided_token` the core writes to the adapter's `upstream.json`, compared in constant
+  time, and is heard only while a replay waits for it; its body is never read.
+- **No tracker key is said back.** The operator's tracker keys, the secret
+  `tracker-keys`, are written into autobrr and never logged, echoed or named in a
+  refusal by their value; a refusal names a line by its number, or an indexer and a
+  setting. Every reason and refusal the adapter passes on from autobrr keeps each
+  address it quotes to its scheme and host, as a key travels in an address's userinfo,
+  query or path, and keeps a schemeless host and path, account and host, or name and
+  query to its host or name.
+- **lemonfiber touches only what it added.** A download client the operator added in
+  autobrr is never replaced or removed; the adapter keeps, owner-only, the names of
+  those it added.
+- **The live instance logs at `INFO`.** At debug autobrr logs each torrent's address,
+  the tracker's key in it. autobrr reads its level from `config.toml` again whenever the
+  file changes, so the adapter holds `logLevel = "INFO"` in that file, written for its
+  owner alone.
+- **Its starting files are under `config/autobrr/`** (`ARCH-R271`).
+- **Every service declares `reaches` and `asks_for`** (`ARCH-R270`).
+- **No Python here.** The reader is spec's `first-party-plugin` workflow's.
+- **No `unwrap`, `expect`, `panic` or indexing** outside tests. The lints in
+  `Cargo.toml` are the core's.
+- **The core's crates move with the train.** The `rev` in `Cargo.toml` is the core
+  commit `targets.toml` names, the same for every `lemonfiber-*` crate.
+- **Moving autobrr's digest** means recording every response again against the new
+  image in the same change; `build.rs` reads `RELEASE` and `DIGEST` from `plugin.toml`,
+  their one home.
