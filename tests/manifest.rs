@@ -97,17 +97,19 @@ fn every_rehearsal_is_held_inside_the_stack_publishing_and_reaching_nothing() {
             .find(|service| said(service, "id") == Some(id))
     };
     for rehearsal in rehearsals(&services) {
-        let sibling = named(rehearsal);
+        let sibling = named(rehearsal).cloned().unwrap_or_default();
         let held = sibling
-            .and_then(|sibling| sibling.get("network"))
+            .get("network")
             .and_then(|network| network.get("internal"))
             .and_then(toml::Value::as_bool);
         assert_eq!(held, Some(true), "{rehearsal} is not held inside the stack");
-        for open in ["port", "publish", "reaches", "asks_for", "egress"] {
-            assert!(
-                sibling.is_some_and(|sibling| !sibling.contains_key(open)),
-                "{rehearsal} declares {open}"
-            );
+        for open in ["port", "publish", "egress"] {
+            assert!(!sibling.contains_key(open), "{rehearsal} declares {open}");
         }
+        assert_eq!(said(&sibling, "reaches"), Some(""), "{rehearsal} reaches");
+        assert!(
+            said(&sibling, "asks_for").is_some_and(|asked| !asked.trim().is_empty()),
+            "{rehearsal} does not say what it asks for"
+        );
     }
 }
