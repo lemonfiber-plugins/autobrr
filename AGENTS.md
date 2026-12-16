@@ -63,6 +63,33 @@ says how the catalogue pins this repository and how lemonfiber carries it.
   `Cargo.toml` are the core's.
 - **The core's crates move with the train.** The `rev` in `Cargo.toml` is the core
   commit `targets.toml` names, the same for every `lemonfiber-*` crate.
-- **Moving autobrr's digest** means recording every response again against the new
+- **Moving autobrr's digest** means reading each place under *What autobrr does itself*
+  again at the new version and recording every response again against the new
   image in the same change; `build.rs` reads `RELEASE` and `DIGEST` from `plugin.toml`,
   their one home.
+
+## What autobrr does itself
+
+What autobrr does with an announce at `v1.92.0`, the version `plugin.toml` pins, read from
+its source there. The adapter reports each of these and implements none of them.
+
+- **A line no pattern reads is skipped.** A line its tracker's patterns do not read is
+  never made a release (`internal/announce/announce.go:147`); the adapter counts it
+  unparsed (`H2-R10`).
+- **Only a filter's match is pushed on.** Each release is checked against its indexer's
+  enabled filters, highest priority first (`internal/database/filter.go:591`); a filter
+  that does not match is passed over (`internal/release/service.go:499`), and only one
+  that matches runs its actions, each delivering to the download client or curator it
+  names (`H2-R3`, `H2-R4`).
+- **One release is grabbed once.** Once one filter's actions run without a rejection, no
+  further filter is tried (`internal/release/service.go:602`), however many would match
+  (`H2-R12`).
+- **A cap is never breached.** A filter at its download cap rejects the match
+  (`internal/domain/filter.go:453`), and the adapter answers the filter `capped`
+  (`H2-R7`).
+- **A tracker's refusal is not retried.** A tracker answering a torrent's download with
+  401 or 403, or with a status autobrr does not expect, is not asked for it again
+  (`internal/domain/release.go:994`, `:1008`) (`H2-R8`).
+- **A destination that does not answer leaves the match held.** Its action is recorded
+  `PUSH_ERROR` in the release log (`internal/domain/release.go:471`), which the adapter
+  answers held until the match is pushed again (`H2-R13`).
