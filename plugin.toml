@@ -1,4 +1,4 @@
-#:schema https://raw.githubusercontent.com/lemonfiber/lemonfiber/2401851c2b316e057f630d4964012edb0bf08c60/contract/plugin-manifest.schema.json
+#:schema https://raw.githubusercontent.com/lemonfiber/lemonfiber/2af61777e650bf7f05de4b72bb02f7b98fedb473/contract/plugin-manifest.schema.json
 # autobrr, which the bundle offers and does not ship. The adapter this repository
 # builds speaks lemonfiber's release.announce contract in front of it: it reads what
 # autobrr watches and has done over its API, hands it the destinations lemonfiber
@@ -89,10 +89,9 @@ minted = true
 why    = "The token in the address the decider calls back to for each filter that caught a replayed line, which the adapter hears only with it"
 
 [[secret]]
-id            = "tracker-keys"
-of            = "autobrr-adapter"
-recorded_with = ""
-why           = "Your trackers' announce keys and IRC accounts, one line each as <indexer>.<setting>=<value>, which the adapter writes into autobrr and never says back"
+id  = "tracker-keys"
+of  = "autobrr-adapter"
+why = "Your trackers' announce keys and IRC accounts, one line each as <indexer>.<setting>=<value>, which the adapter writes into autobrr and never says back"
 
 [[proof]]
 id      = "autobrr.answers"
