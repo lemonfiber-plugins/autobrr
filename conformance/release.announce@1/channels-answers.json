@@ -1,5 +1,5 @@
 {
-  "recorded_from": "ghcr.io/autobrr/autobrr@sha256:31e3bddf14c9e9ade98610b3f105626dbc67e99b9574e03f3c3866dac01f5fb4",
+  "recorded_from": "ghcr.io/autobrr/autobrr@sha256:c6ef24a1a9d04161e2f27889a7fb2628e4188340bc5d59c0ce122c7081930285",
   "note": "autobrr, freshly started on its starting configuration, joins no IRC network, so it answers no channel.",
   "request": {"method": "POST", "path": "/lemonfiber/release.announce/v1/channels", "accept": "application/json"},
   "response": {
