@@ -17,6 +17,10 @@ line is decided by a second autobrr beside it that holds the operator's filters,
 back to the adapter instead of grabbing, signs in with an account of its own, and
 reaches nothing outside the stack.
 
+autobrr answers its metrics on 9074, a port of their own that is published on this
+machine alone: how many networks are connected and how many releases it pushed, as
+counts that name no network, filter or release.
+
 ## What is here
 
 | Path | What it is |
