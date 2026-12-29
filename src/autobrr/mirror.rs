@@ -15,7 +15,7 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest as _, Sha256};
 
 use lemonfiber_ports::http::Method;
-use lemonfiber_ports::service::Failure;
+use lemonfiber_ports::service::{Failure, TEST_FILTER};
 
 use super::api::Api;
 use super::known::Tracker;
@@ -29,9 +29,12 @@ pub const STAND_IN: &str = "decider";
 /// decider's own loopback where nothing listens.
 pub const NOWHERE: &str = "127.0.0.1:9";
 
+/// The priority of the test's own filter: the highest autobrr holds.
+const FIRST: i64 = i32::MAX as i64;
+
 /// The lists a filter is stored with, each sent empty where the operator's filter holds
 /// none, as autobrr takes a filter whole.
-const LISTS: [&str; 17] = [
+pub(super) const LISTS: [&str; 17] = [
     "announce_types",
     "origins",
     "except_origins",
@@ -184,6 +187,78 @@ pub fn hook_action(hook: &str, place: usize) -> Value {
     })
 }
 
+/// The filter `named` as autobrr takes a new one: every list a filter is stored with sent,
+/// as autobrr refuses one without them.
+#[must_use]
+pub fn new_filter(named: &str, enabled: bool, priority: i64) -> Map<String, Value> {
+    let mut filter: Map<String, Value> = LISTS
+        .iter()
+        .map(|list| ((*list).to_owned(), json!([])))
+        .collect();
+    filter.insert("name".to_owned(), json!(named));
+    filter.insert("enabled".to_owned(), json!(enabled));
+    filter.insert("priority".to_owned(), json!(priority));
+    filter
+}
+
+/// Make the filter `new` in `decider`: its id there.
+async fn made(decider: &Api, new: Map<String, Value>) -> Result<i64, Failure> {
+    let made: Value = decider
+        .ask(Method::Post, "/api/filters", &Value::Object(new))
+        .await?;
+    made.get("id")
+        .and_then(Value::as_i64)
+        .ok_or_else(|| decider.refused("it made a filter and did not say its id"))
+}
+
+/// What a test holds a line against in the decider.
+#[derive(Debug, Clone, Copy)]
+pub struct Test<'a> {
+    /// The identifier of the indexer the line is announced on.
+    pub identifier: &'a str,
+    /// The release it wants, as autobrr matches one.
+    pub wanted: &'a str,
+    /// Where the decider calls back.
+    pub hook: &'a str,
+    /// The place it calls back with.
+    pub place: usize,
+}
+
+/// Put the test's own filter in `decider`, held against a line before every other: its id
+/// there.
+///
+/// # Errors
+///
+/// [`Failure`] where the decider does not answer or refuses.
+pub async fn put_test(decider: &Api, test: &Test<'_>) -> Result<i64, Failure> {
+    let indexers: Vec<Indexer> = decider.get("/api/indexer").await?;
+    let against: Vec<Value> = indexers
+        .iter()
+        .filter(|indexer| indexer.identifier == test.identifier)
+        .map(|indexer| {
+            json!({ "id": indexer.id, "identifier": indexer.identifier, "name": indexer.name })
+        })
+        .collect();
+    let new = new_filter(TEST_FILTER, true, FIRST);
+    let id = made(decider, new.clone()).await?;
+    let mut whole = new;
+    whole.insert("match_releases".to_owned(), json!(test.wanted));
+    decider
+        .tell(
+            Method::Put,
+            &format!("/api/filters/{id}"),
+            Some(&mirrored_filter(
+                &Value::Object(whole),
+                id,
+                against,
+                test.hook,
+                test.place,
+            )),
+        )
+        .await?;
+    Ok(id)
+}
+
 /// The operator's filter `whole`, as the decider holds it: stored as `id`, held against
 /// `indexers`, its actions one call back to `hook` naming its `place`.
 #[must_use]
@@ -324,14 +399,8 @@ pub async fn mirror(decider: &Api, operator: &Operator, hook: &str) -> Result<Mi
     }
     let mut filters = Vec::with_capacity(operator.filters.len());
     for (place, (filter, whole)) in operator.filters.iter().enumerate() {
-        let made: Value = decider
-            .ask(
-                Method::Post,
-                "/api/filters",
-                &json!({ "name": filter.name, "enabled": filter.enabled, "priority": filter.priority }),
-            )
-            .await?;
-        let id = made.get("id").and_then(Value::as_i64).unwrap_or_default();
+        let new = new_filter(&filter.name, filter.enabled, filter.priority);
+        let id = made(decider, new).await?;
         let identifiers: Vec<String> = filter
             .indexers
             .iter()

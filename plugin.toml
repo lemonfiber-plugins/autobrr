@@ -1,4 +1,4 @@
-#:schema https://raw.githubusercontent.com/lemonfiber/lemonfiber/e1984960901177fa0cc53bf6b5e9bb4b9f10b3f9/contract/plugin-manifest.schema.json
+#:schema https://raw.githubusercontent.com/lemonfiber/lemonfiber/d73342e32fff8d5c316861863ef80791fa17e048/contract/plugin-manifest.schema.json
 # autobrr, which the bundle offers and does not ship. The adapter this repository
 # builds speaks lemonfiber's release.announce contract in front of it: it reads what
 # autobrr watches and has done over its API, hands it the destinations lemonfiber
@@ -68,7 +68,7 @@ reaches       = ""
 asks_for      = "Nothing beyond this machine. It answers lemonfiber's release.announce contract in front of autobrr, beside it: it reads what autobrr watches and has done over its API, with a key it makes from the account lemonfiber minted, writes the destinations lemonfiber hands it and the operator's tracker keys into autobrr, and decides a replayed line on the decider beside it, which grabs nothing."
 config_path   = "/config"
 listens       = 8080
-speaks        = ["release.announce@1"]
+speaks        = ["release.announce@1.1"]
 provides      = ["release.announce"]
 fronts        = "autobrr"
 shares_config = "/autobrr"

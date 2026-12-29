@@ -44,13 +44,17 @@ pub fn places(upstream: &str) -> Places {
     }
 }
 
+/// The minor of its contract it answers up to, as its manifest declares it.
+pub const MINOR: u32 = 1;
+
 /// What this adapter says it is: the contract it speaks and the release it supports.
 #[must_use]
 pub fn about() -> About {
     About {
-        speaks: vec![lemonfiber_contract::spoken(
+        speaks: vec![lemonfiber_contract::spoken_at(
             release::announce::CAPABILITY,
             release::announce::MAJOR,
+            MINOR,
         )],
         upstream: UPSTREAM.to_owned(),
         releases: vec![Release {

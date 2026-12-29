@@ -13,8 +13,45 @@ use std::collections::BTreeMap;
 use regex::Regex;
 
 use super::instant;
-use super::known::{Announced, Tracker};
+use super::known::Announced;
 use super::wire::Message;
+
+/// `pattern` compiled. Go reads a brace that begins no count as itself, where this reader
+/// takes it only escaped.
+fn compiled(pattern: &str) -> Result<Regex, regex::Error> {
+    Regex::new(pattern).or_else(|_| Regex::new(&braced(pattern)))
+}
+
+/// `pattern`, each brace that begins neither a count nor a named class escaped.
+fn braced(pattern: &str) -> String {
+    let mut written = String::with_capacity(pattern.len());
+    let mut rest = pattern.chars();
+    while let Some(one) = rest.next() {
+        match one {
+            '\\' => {
+                written.push(one);
+                let escaped = rest.next();
+                written.extend(escaped);
+                if matches!(escaped, Some('p' | 'P' | 'x')) && rest.as_str().starts_with('{') {
+                    written.extend(rest.next());
+                }
+            }
+            '{' if !counts(rest.as_str()) => written.push_str(r"\{"),
+            _ => written.push(one),
+        }
+    }
+    written
+}
+
+/// Whether `after`, what follows a brace, makes it a count: `2}`, `2,}` or `2,4}`.
+fn counts(after: &str) -> bool {
+    let Some((within, _)) = after.split_once('}') else {
+        return false;
+    };
+    let (least, most) = within.split_once(',').unwrap_or((within, ""));
+    let digits = |text: &str| text.bytes().all(|byte| byte.is_ascii_digit());
+    !least.is_empty() && digits(least) && digits(most)
+}
 
 /// Each channel's patterns, compiled.
 #[derive(Debug, Clone)]
@@ -32,7 +69,7 @@ impl Patterns {
     pub fn of(tracker: &str, announced: &Announced) -> Result<Self, String> {
         let mut each = Vec::with_capacity(announced.lines.len());
         for (number, line) in announced.lines.iter().enumerate() {
-            let pattern = Regex::new(&line.pattern).map_err(|_| {
+            let pattern = compiled(&line.pattern).map_err(|_| {
                 format!(
                     "pattern {} of {tracker}'s definition for {} is not one the adapter reads",
                     number + 1,
@@ -145,28 +182,41 @@ fn fraction(written: &str) -> u32 {
         .unwrap_or_default()
 }
 
-/// The line `tracker` announced `release` with, among the lines `heard` in its channels:
-/// the newest of its announcers' lines naming the release.
+/// The name of the group each definition reads a release's name in.
+const RELEASE_NAME: &str = "releaseName";
+
+/// The lines `announced`'s definition proves its patterns with, one for each, and what a
+/// filter wanting the release they announce matches; none where a pattern is proven with no
+/// line, or none names a release.
 #[must_use]
-pub fn line_of<'a>(
-    tracker: &Tracker,
-    heard: &'a [(String, Vec<Message>)],
-    release: &str,
-) -> Option<&'a Message> {
-    heard
-        .iter()
-        .filter_map(|(channel, messages)| {
-            tracker
-                .channel(channel)
-                .map(|announced| (announced, messages))
-        })
-        .flat_map(|(announced, messages)| {
-            messages
-                .iter()
-                .filter(move |message| announced_by(announced, message))
-        })
-        .filter(|message| message.msg.contains(release))
-        .max_by_key(|message| (instant::seconds(&message.time), fraction(&message.time)))
+pub fn proven(announced: &Announced) -> Option<(Vec<&str>, String)> {
+    let mut lines = Vec::with_capacity(announced.lines.len());
+    let mut wanted = None;
+    for line in &announced.lines {
+        let proven = line.tests.first()?.line.as_str();
+        wanted = wanted.or_else(|| {
+            let read = compiled(&line.pattern).ok()?;
+            let named = read.captures(proven)?.name(RELEASE_NAME)?;
+            Some(matching(named.as_str()))
+        });
+        lines.push(proven);
+    }
+    wanted.map(|wanted| (lines, wanted))
+}
+
+/// How many words of a release's name a filter wanting it matches: autobrr writes some
+/// trackers' names anew from the parts of the line, and keeps how they begin.
+const WORDS: usize = 2;
+
+/// What matches `release` as autobrr matches a filter's releases, where a comma parts two:
+/// its first [`WORDS`] words of letters and digits, anything around them.
+fn matching(release: &str) -> String {
+    let words: Vec<&str> = release
+        .split(|one: char| !one.is_ascii_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .take(WORDS)
+        .collect();
+    format!("*{}*", words.join("*"))
 }
 
 #[cfg(test)]

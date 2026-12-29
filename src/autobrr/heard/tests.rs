@@ -1,5 +1,3 @@
-use serde_json::json;
-
 use super::*;
 use crate::autobrr::known::Announced;
 use crate::autobrr::testing::{FILM, GARBLED};
@@ -18,11 +16,6 @@ fn announced(pattern: &str) -> Announced {
     }
 }
 
-fn message(nick: &str, line: &str, at: &str) -> Message {
-    serde_json::from_value(json!({ "nick": nick, "msg": line, "time": at }))
-        .unwrap_or_else(|_| unreachable!())
-}
-
 #[test]
 fn patterns_read_what_their_definition_proves_them_with() {
     let patterns = Patterns::of("IPTorrents", &announced(r"\[(.+)] (.*)"));
@@ -38,34 +31,39 @@ fn a_fraction_of_a_second_orders_lines_within_one() {
 }
 
 #[test]
-fn the_line_a_release_was_announced_with_is_its_announcers_newest_naming_it() {
-    let indexers: Vec<crate::autobrr::wire::Indexer> = serde_json::from_value(json!([
-        { "id": 1, "name": "IPTorrents", "identifier": "ipt", "enabled": true, "implementation": "irc", "irc": crate::autobrr::testing::irc() }
-    ]))
-    .unwrap_or_default();
-    let trackers = crate::autobrr::known::trackers(&indexers);
-    let heard = vec![
-        (
-            "#ipt.announce".to_owned(),
-            vec![
-                message("IPT", "old The Movie 2010", "2026-12-13T20:00:00Z"),
-                message("IPT", "new The Movie 2010", "2026-12-13T20:00:00.5Z"),
-                message("someone", "The Movie 2010 newest", "2026-12-13T21:00:00Z"),
-            ],
-        ),
-        (
-            "#elsewhere".to_owned(),
-            vec![message(
-                "IPT",
-                "The Movie 2010 elsewhere",
-                "2026-12-13T22:00:00Z",
-            )],
-        ),
-    ];
-    let found = line_of(&trackers[0], &heard, "The Movie 2010");
-    assert_eq!(
-        found.map(|message| message.msg.as_str()),
-        Some("new The Movie 2010")
+fn a_definition_is_tested_with_the_first_line_each_pattern_is_proven_with() {
+    let named = announced(r"\[.+] (?P<releaseName>.*?) - .*");
+    let mut two = named.clone();
+    two.lines.insert(
+        0,
+        Line {
+            pattern: "New torrent".to_owned(),
+            tests: vec![Proven {
+                line: "New torrent".to_owned(),
+            }],
+        },
     );
-    assert!(line_of(&trackers[0], &heard, "Absent").is_none());
+    let wanted = "*The*Movie*".to_owned();
+
+    assert_eq!(proven(&named), Some((vec![FILM], wanted.clone())));
+    assert_eq!(proven(&two), Some((vec!["New torrent", FILM], wanted)));
+}
+
+#[test]
+fn a_brace_that_begins_no_count_is_read_as_itself() {
+    let read =
+        |pattern: &str, line: &str| compiled(pattern).is_ok_and(|pattern| pattern.is_match(line));
+
+    assert!(read(r"^{(.+)}\s::\s\d{2}$", "{tv} :: 20"));
+    assert!(read(r"^{\p{Lu}\{a{1,}b{1,2}{x$", "{A{aabb{x"));
+    assert!(compiled("(").is_err());
+}
+
+#[test]
+fn a_definition_proven_with_no_line_or_naming_no_release_is_not_tested() {
+    let mut unproven = announced(r"\[.+] (?P<releaseName>.*?) - .*");
+    unproven.lines[0].tests.clear();
+
+    assert_eq!(proven(&unproven), None);
+    assert_eq!(proven(&announced(r"\[(.+)] (.*)")), None);
 }

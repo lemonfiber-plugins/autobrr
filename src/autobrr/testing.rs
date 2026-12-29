@@ -135,6 +135,7 @@ pub struct State {
     pub releases: Vec<Value>,
     pub history: BTreeMap<String, Vec<Value>>,
     pub refused_tests: BTreeMap<String, String>,
+    pub refused_filter: Option<String>,
     pub next: i64,
     pub asked: Vec<(Method, String, Option<String>)>,
 }
@@ -298,6 +299,22 @@ impl Simulated {
                 text(200, &Value::Array(listed).to_string())
             }
             (Method::Get, ["filters", id]) => found(&state.filters, id),
+            (Method::Post | Method::Put, ["filters", ..])
+                if !super::mirror::LISTS
+                    .iter()
+                    .all(|list| body[*list].is_array()) =>
+            {
+                text(
+                    500,
+                    r#"{"message":"NOT NULL constraint failed: filter.resolutions"}"#,
+                )
+            }
+            (Method::Post, ["filters"])
+                if state.refused_filter.is_some()
+                    && state.refused_filter.as_deref() == body["name"].as_str() =>
+            {
+                text(500, "")
+            }
             (Method::Post, ["filters"]) => {
                 let mut kept = body;
                 kept["indexers"] = json!([]);
