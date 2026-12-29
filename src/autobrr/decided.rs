@@ -15,6 +15,8 @@ use axum::routing::post;
 use axum::Router;
 use tokio::sync::Notify;
 
+use super::token;
+
 /// Where the decider calls back, on the adapter, before the token and the filter.
 pub const PATH: &str = "/lemonfiber/autobrr/decided";
 
@@ -51,10 +53,7 @@ impl Decided {
     /// The token the decider's calls carry, as the core last wrote it, or none.
     #[must_use]
     pub fn token(&self) -> Option<String> {
-        lemonfiber_adapter_kit::upstream_in(&self.configuration)
-            .ok()
-            .and_then(|mut parts| parts.remove(TOKEN))
-            .filter(|token| !token.is_empty())
+        token::held(&self.configuration, TOKEN)
     }
 
     /// Start hearing calls for a replay, none heard before it kept.
@@ -90,10 +89,7 @@ impl Decided {
 
     /// Hear a call for the filter at `place`, carrying `token`; whether it was heard.
     pub fn heard(&self, token: &str, place: usize) -> bool {
-        let Some(mine) = self.token() else {
-            return false;
-        };
-        if !lemonfiber_adapter_kit::same_secret(&mine, token) {
+        if !token::proves(&self.configuration, TOKEN, token) {
             return false;
         }
         let mut waiting = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);

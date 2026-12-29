@@ -356,3 +356,50 @@ async fn a_key_made_since_another_was_refused_is_the_one_held() {
         .is_ok());
     assert_eq!(made(&rig), before);
 }
+
+#[tokio::test]
+async fn an_adapter_that_leaves_puts_its_key_away_and_makes_another_when_it_asks_again() {
+    let rig = Rig::new(&[]);
+    assert!(rig.autobrr.live.leave().await.is_ok());
+    assert!(rig.pair.live.asked().is_empty());
+    let _: Result<Value, Failure> = rig.autobrr.live.get("/api/filters").await;
+    assert_eq!(rig.pair.live.held().keys.len(), 1);
+    assert!(rig.autobrr.leave().await.is_ok());
+    assert!(rig.pair.live.held().keys.is_empty());
+    let again: Result<Value, Failure> = rig.autobrr.live.get("/api/filters").await;
+    assert!(again.is_ok());
+    assert_eq!(rig.pair.live.held().keys.len(), 1);
+}
+
+#[tokio::test]
+async fn a_key_autobrr_will_not_put_away_is_refused_in_its_words_and_one_gone_already_is_not() {
+    let directory = Directory::new();
+    credential(directory.path(), &[]);
+    let holding_one = |away: Answer| {
+        Fake::by_route(vec![
+            (Method::Get, "/api/auth/onboard", Answer::reply(503, "")),
+            (Method::Post, "/api/auth/login", Answer::reply(204, "")),
+            (Method::Delete, "/api/keys/7", away),
+            (
+                Method::Get,
+                "/api/keys",
+                Answer::reply(200, "[{\"id\":7,\"name\":\"lemonfiber\"}]"),
+            ),
+            (
+                Method::Post,
+                "/api/keys",
+                Answer::reply(201, "{\"key\":\"fake-made-key\"}"),
+            ),
+            (Method::Get, "/api/filters", Answer::reply(200, "[]")),
+        ])
+    };
+    let kept = holding_one(Answer::reply(500, "{\"message\":\"the key is kept\"}"));
+    same!(
+        api(kept, &directory).get("/api/filters").await,
+        refused_with("the key is kept")
+    );
+    let gone = api(holding_one(Answer::reply(404, "")), &directory);
+    let filters: Result<Value, Failure> = gone.get("/api/filters").await;
+    assert!(filters.is_ok());
+    assert!(gone.leave().await.is_ok());
+}
