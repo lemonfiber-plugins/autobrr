@@ -15,6 +15,9 @@ use lemonfiber_ports::http::Http;
 /// How often the adapter looks at what autobrr's channels were heard with.
 const LOOK_EVERY: Duration = Duration::from_secs(30);
 
+/// The longest the adapter waits, as it stops, for its keys to be put away.
+const LEAVING: Duration = Duration::from_secs(5);
+
 #[tokio::main]
 async fn main() -> ExitCode {
     let outcome = match asked(std::env::args().skip(1), adapter::ADDRESS) {
@@ -50,11 +53,16 @@ async fn serve(settings: &Settings) -> Result<(), String> {
         .map_err(|why| format!("{} could not be listened on: {why}", settings.listen))?;
     eprintln!("autobrr-adapter: answering on {}", settings.listen);
     let looking = tokio::spawn(look(Arc::clone(&autobrr)));
-    let served = axum::serve(listener, adapter::router(key, autobrr))
+    let served = axum::serve(listener, adapter::router(key, Arc::clone(&autobrr)))
         .with_graceful_shutdown(stopped())
         .await
         .map_err(|why| format!("serving stopped: {why}"));
     looking.abort();
+    match tokio::time::timeout(LEAVING, autobrr.leave()).await {
+        Ok(Ok(())) => {}
+        Ok(Err(why)) => eprintln!("autobrr-adapter: its key was not put away: {why}"),
+        Err(_) => eprintln!("autobrr-adapter: its key was not put away in time"),
+    }
     served
 }
 
