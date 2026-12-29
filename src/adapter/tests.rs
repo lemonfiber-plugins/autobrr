@@ -10,7 +10,7 @@ use crate::autobrr::testing::{Rig, KEY};
 fn it_speaks_release_announce_in_front_of_autobrr_at_its_pinned_release() {
     let about = about();
     assert_eq!(about.upstream, "autobrr");
-    assert_eq!(about.speaks.len(), 1);
+    assert_eq!(about.speaks, vec!["release.announce@1.1".to_owned()]);
     assert_eq!(about.releases[0].version, RELEASE);
     assert!(DIGEST.starts_with("sha256:"));
 }

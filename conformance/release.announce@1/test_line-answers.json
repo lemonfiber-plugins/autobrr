@@ -1,7 +1,7 @@
 {
   "recorded_from": "ghcr.io/autobrr/autobrr@sha256:f2349a4f6065a77123495195e1b6f4055817488f846b0515a749c5d2d5ead0a4",
-  "note": "No announce has matched a filter yet, so there is no line to answer.",
-  "request": {"method": "POST", "path": "/lemonfiber/release.announce/v1/last_matched", "accept": "application/json"},
+  "note": "autobrr announces for no tracker yet, so it knows no line of the one asked about.",
+  "request": {"method": "POST", "path": "/lemonfiber/release.announce/v1/test_line", "accept": "application/json"},
   "response": {
     "status": 200,
     "headers": {"content-type": "application/json"},

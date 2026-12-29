@@ -1,6 +1,8 @@
 //! autobrr, asked over its API: the live instance the operator set up, which reads the
 //! trackers' announce channels and grabs, and the decider beside it, which holds the
-//! operator's indexers and filters mirrored and decides a replayed line without grabbing.
+//! operator's indexers and filters mirrored and decides a replayed line without grabbing. A
+//! test puts a filter of its own in the decider, runs a line the tracker's definition proves
+//! its patterns with through it, and takes it out again.
 
 pub mod api;
 pub mod decided;
@@ -29,8 +31,8 @@ use lemonfiber_ports::http::{Http, Method};
 use lemonfiber_ports::random::Random;
 use lemonfiber_ports::service::{
     AnnounceChannel, AnnounceChannelState, AnnounceDecision, AnnounceDestination,
-    AnnounceDestinations, AnnounceFilter, AnnounceLastMatched, AnnounceReplay, AnnounceUnparsed,
-    Announcing, CredentialTaken, Failure, Handed, HeldMatch,
+    AnnounceDestinations, AnnounceFilter, AnnounceReplay, AnnounceTested, AnnounceUnparsed,
+    Announcing, CredentialTaken, Failure, Handed, HeldMatch, TEST_FILTER,
 };
 use serde_json::{json, Value};
 use tokio::sync::Mutex;
@@ -39,9 +41,9 @@ use api::{Account, Api, Instance};
 use decided::Decided;
 use heard::{Patterns, Tally};
 use kept::Kept;
-use known::Tracker;
+use known::{Announced, Tracker};
 use log::Log;
-use mirror::{Mirrored, Operator};
+use mirror::{Mirror, Mirrored, Operator};
 use replay::Against;
 use wire::{Downloader, Filter, Indexer, Listed, Message, Network, Release, Releases};
 
@@ -211,8 +213,7 @@ impl Autobrr {
         })?;
         let (_, networks, trackers) = self.known().await?;
         let heard = self.heard(&networks, &trackers).await?;
-        self.counted(&heard)?;
-        self.keep_last(&trackers, &heard).await
+        self.counted(&heard)
     }
 
     /// The live instance's indexers, networks, and the trackers they announce.
@@ -272,56 +273,14 @@ impl Autobrr {
         Ok(())
     }
 
-    /// Keep the line the newest match was announced with, where the live instance still
-    /// holds it.
-    async fn keep_last(&self, trackers: &[Tracker], heard: &[Heard<'_>]) -> Result<(), Failure> {
-        let releases = self.releases(Some(1)).await?;
-        let Some(newest) = releases
-            .iter()
-            .find(|release| release.filter_status == released::APPROVED)
-        else {
-            return Ok(());
-        };
-        let Some(tracker) = trackers.iter().find(|tracker| {
-            tracker.named(&newest.indexer.identifier) || tracker.named(&newest.indexer.name)
-        }) else {
-            return Ok(());
-        };
-        let channels: Vec<(String, Vec<Message>)> = heard
-            .iter()
-            .map(|one| (one.announced.name.clone(), one.lines.clone()))
-            .collect();
-        let Some(line) = heard::line_of(tracker, &channels, &newest.name) else {
-            return Ok(());
-        };
-        let matched = AnnounceLastMatched {
-            line: line.msg.clone(),
-            tracker: tracker.name.clone(),
-            filter: newest.filter.clone(),
-            at: instant::instant(&newest.timestamp).unwrap_or_default(),
-        };
-        let mut held = self.what_is_kept().await?;
-        if held.last_matched.as_ref() == Some(&matched) {
-            return Ok(());
-        }
-        held.last_matched = Some(matched);
-        self.keep(&held).await
-    }
-
-    /// The release log, newest first, as far back as `filters` need, or `pages` pages.
-    async fn releases(&self, pages: Option<usize>) -> Result<Vec<Release>, Failure> {
-        self.releases_for(&[], &[], pages).await
-    }
-
+    /// The release log, newest first, as far back as `filters` need.
     async fn releases_for(
         &self,
         filters: &[Filter],
         windows: &[Option<window::Window>],
-        pages: Option<usize>,
     ) -> Result<Vec<Release>, Failure> {
         let mut releases: Vec<Release> = Vec::new();
         let mut cursor = 0;
-        let mut asked = 0;
         loop {
             let page: Releases = self
                 .live
@@ -332,12 +291,10 @@ impl Autobrr {
                 .await?;
             let full = page.data.len() >= released::PAGE;
             releases.extend(page.data);
-            asked += 1;
             let done = !full
                 || page.next_cursor <= 0
                 || releases.len() >= released::MOST
-                || pages.is_some_and(|pages| asked >= pages)
-                || (pages.is_none() && released::reaches_back(&releases, filters, windows));
+                || released::reaches_back(&releases, filters, windows);
             if done {
                 return Ok(releases);
             }
@@ -355,13 +312,18 @@ impl Autobrr {
         Ok(filters)
     }
 
-    /// The decider, holding what the live instance holds now.
-    async fn mirrored(&self) -> Result<Mirrored, Failure> {
+    /// Where the decider calls back, with the token it proves itself with.
+    fn hook(&self) -> Result<String, Failure> {
         let token = self.decided.token().ok_or_else(|| {
             self.decider
                 .refused("the token the decider calls back with is not written")
         })?;
-        let hook = format!("{}{}/{token}", self.reached_at, decided::PATH);
+        Ok(format!("{}{}/{token}", self.reached_at, decided::PATH))
+    }
+
+    /// The decider, holding what the live instance holds now.
+    async fn mirrored(&self) -> Result<Mirrored, Failure> {
+        let hook = self.hook()?;
         let operator = Operator::read(&self.live).await?;
         let digest = operator.digest(&hook);
         let mut held = self.mirrored.lock().await;
@@ -400,7 +362,25 @@ impl Autobrr {
                     .refused(&format!("autobrr holds no filter named {asked}")));
             }
         }
-        let network = mirror::network_of(&mirrored, tracker).ok_or_else(|| {
+        self.held_against(
+            &mirrored,
+            (tracker, announced),
+            &lines,
+            replayed.filter.as_deref(),
+        )
+        .await
+    }
+
+    /// The decision on `lines`, announced by the tracker as it announces, by the filters
+    /// `mirrored` names, or by the one `filter` names.
+    async fn held_against(
+        &self,
+        mirrored: &Mirrored,
+        (tracker, announced): (&Tracker, &Announced),
+        lines: &[&str],
+        filter: Option<&str>,
+    ) -> Result<AnnounceDecision, Failure> {
+        let network = mirror::network_of(mirrored, tracker).ok_or_else(|| {
             self.decider.refused(&format!(
                 "the decider holds no network {} announces on",
                 tracker.name
@@ -415,20 +395,61 @@ impl Autobrr {
         self.decided.open();
         let decision = self
             .replayed(
-                &lines,
+                lines,
                 network,
                 &announced.name,
                 from,
-                &mirrored,
+                mirrored,
                 Against {
                     tracker: &tracker.name,
                     identifier: &tracker.identifier,
-                    filter: replayed.filter.as_deref(),
+                    filter,
                 },
             )
             .await;
         self.decided.close();
         decision
+    }
+
+    /// The decision on the lines the definition of the tracker proves its patterns with, by
+    /// a filter of the test's own that wants the release they announce, taken out of the
+    /// decider again; none where it proves them with none. The decider is mirrored anew after
+    /// a test that ended before its filter was out.
+    async fn tested(
+        &self,
+        (tracker, announced): (&Tracker, &Announced),
+    ) -> Result<Option<AnnounceTested>, Failure> {
+        let Some((lines, wanted)) = heard::proven(announced) else {
+            return Ok(None);
+        };
+        let mut mirrored = self.mirrored().await?;
+        let place = mirrored.filters.len();
+        let test = mirror::Test {
+            identifier: &tracker.identifier,
+            wanted: &wanted,
+            hook: &self.hook()?,
+            place,
+        };
+        let as_before = self.mirrored.lock().await.take();
+        let id = mirror::put_test(&self.decider, &test).await?;
+        mirrored.filters.push(Mirror {
+            name: TEST_FILTER.to_owned(),
+            enabled: true,
+            identifiers: vec![tracker.identifier.clone()],
+        });
+        let decision = self
+            .held_against(&mirrored, (tracker, announced), &lines, Some(TEST_FILTER))
+            .await;
+        let path = format!("/api/filters/{id}");
+        let removed = self.decider.tell(Method::Delete, &path, None).await;
+        if removed.is_ok() {
+            *self.mirrored.lock().await = as_before;
+        }
+        Ok(Some(AnnounceTested {
+            line: lines.join("\n"),
+            filter: TEST_FILTER.to_owned(),
+            decision: decision?,
+        }))
     }
 
     async fn replayed(
@@ -503,15 +524,19 @@ impl Autobrr {
     }
 }
 
+/// The marks a channel's name carries in a path as they are: autobrr finds no channel by a
+/// name in which one of them is escaped.
+const UNESCAPED: &[u8] = b".-_~$&+,:;=@";
+
 /// `channel` as autobrr's API names it in a path: without its `#`, every byte that is not
-/// a letter, a digit, `.`, `-` or `_` escaped.
+/// a letter, a digit or one of [`UNESCAPED`] escaped.
 #[must_use]
 pub fn channel_in_path(channel: &str) -> String {
     channel
         .trim_start_matches('#')
         .bytes()
         .map(|byte| {
-            if byte.is_ascii_alphanumeric() || b".-_".contains(&byte) {
+            if byte.is_ascii_alphanumeric() || UNESCAPED.contains(&byte) {
                 char::from(byte).to_string()
             } else {
                 format!("%{byte:02X}")
@@ -556,13 +581,13 @@ impl Announcing for Autobrr {
             .iter()
             .map(|filter| window::of(filter, now, 0))
             .collect();
-        let releases = self.releases_for(&filters, &windows, None).await?;
+        let releases = self.releases_for(&filters, &windows).await?;
         let downloaders = self.downloaders().await?;
         Ok(released::filters(&filters, &releases, &downloaders, now))
     }
 
     async fn held(&self) -> Result<Vec<HeldMatch>, Failure> {
-        let releases = self.releases_for(&[], &[], None).await?;
+        let releases = self.releases_for(&[], &[]).await?;
         Ok(released::held(&releases))
     }
 
@@ -614,12 +639,17 @@ impl Announcing for Autobrr {
         self.decide(replayed).await
     }
 
-    async fn last_matched(&self) -> Result<Option<AnnounceLastMatched>, Failure> {
-        let _keeping = self.keeping.lock().await;
-        let (_, networks, trackers) = self.known().await?;
-        let heard = self.heard(&networks, &trackers).await?;
-        self.keep_last(&trackers, &heard).await?;
-        Ok(self.what_is_kept().await?.last_matched)
+    async fn test_line(&self, tracker: &str) -> Result<Option<AnnounceTested>, Failure> {
+        let _replaying = self.replaying.lock().await;
+        let (_, _, trackers) = self.known().await?;
+        let announcing = trackers
+            .iter()
+            .filter(|one| one.named(tracker))
+            .find_map(|one| one.channels.first().map(|announced| (one, announced)));
+        match announcing {
+            Some(announcing) => self.tested(announcing).await,
+            None => Ok(None),
+        }
     }
 
     async fn use_destinations(&self, given: &AnnounceDestinations) -> Result<Handed, Failure> {
