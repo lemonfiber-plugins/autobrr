@@ -1,13 +1,11 @@
 //! What the adapter keeps, owner-only, in its own configuration directory: a digest of
 //! each destination and of the tracker keys it last wrote, which autobrr answers
-//! redacted, and the most recent real line a filter matched, which autobrr keeps in
-//! memory alone.
+//! redacted.
 
 use std::collections::BTreeMap;
 use std::path::Path;
 
 use lemonfiber_adapter_kit::shared::{Shared, SharedName, Unshared};
-use lemonfiber_ports::service::AnnounceLastMatched;
 use serde::{Deserialize, Serialize};
 
 /// The file it is kept in.
@@ -25,9 +23,6 @@ pub struct Held {
     /// The digest of the tracker keys written, and the indexers they were written into.
     #[serde(default)]
     pub keys: String,
-    /// The most recent real line a filter matched.
-    #[serde(default)]
-    pub last_matched: Option<AnnounceLastMatched>,
 }
 
 /// Where it is kept.

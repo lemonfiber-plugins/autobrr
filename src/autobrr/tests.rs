@@ -513,44 +513,6 @@ async fn a_pattern_reading_its_proving_lines_otherwise_is_refused_naming_its_tra
 }
 
 #[tokio::test]
-async fn the_line_last_matched_is_kept_once_heard_and_answered_after_autobrr_forgets_it() {
-    let rig = Rig::new(&[]);
-    same!(rig.autobrr.last_matched().await, Ok(None));
-    rig.pair.live.held().releases = vec![released(
-        2,
-        FILM_RELEASE,
-        "films",
-        1,
-        "PUSH_APPROVED",
-        "2026-12-13T20:31:09Z",
-    )];
-    rig.pair.live.held().history.insert(
-        "ipt.announce".to_owned(),
-        vec![heard("IPT", FILM, "2026-12-13T20:31:08Z")],
-    );
-    let matched = rig.autobrr.last_matched().await.ok().flatten();
-    assert_eq!(
-        matched.as_ref().map(|matched| matched.line.as_str()),
-        Some(FILM)
-    );
-    assert_eq!(
-        matched.as_ref().map(|matched| matched.filter.as_str()),
-        Some("films")
-    );
-    assert_eq!(
-        matched.as_ref().map(|matched| matched.at),
-        Some(Instant::from_seconds(1_797_193_869))
-    );
-    assert_eq!(rig.autobrr.last_matched().await.ok().flatten(), matched);
-    rig.pair.live.held().history.clear();
-    assert_eq!(rig.autobrr.last_matched().await.ok().flatten(), matched);
-    let kept = rig.configuration.join(super::kept::FILE);
-    let held_with = std::fs::metadata(&kept)
-        .map(|meta| std::os::unix::fs::PermissionsExt::mode(&meta.permissions()) & 0o777);
-    assert_eq!(held_with.ok(), Some(0o600));
-}
-
-#[tokio::test]
 async fn tracker_keys_are_written_into_the_indexer_and_never_said_back() {
     let rig = Rig::new(&[(
         "tracker_keys",
@@ -584,6 +546,32 @@ async fn tracker_keys_are_written_into_the_indexer_and_never_said_back() {
     let written = puts(&rig);
     assert!(rig.autobrr.look().await.is_ok());
     assert_eq!(puts(&rig), written);
+}
+
+#[tokio::test]
+async fn a_look_reads_a_tracker_whose_pattern_begins_with_a_bare_brace() {
+    let rig = Rig::new(&[]);
+    rig.pair.live.held().indexers[0]["irc"]["channels"][0]["parse"]["lines"] = json!([{
+        "pattern": r"{(?P<category>.*)}\s::\s(?P<releaseName>.*)\s::\s\[(?P<releaseTags>.*)\]\s::\s(?P<baseUrl>https?\:\/\/[^\/]+\/)browse\/(?P<torrentId>.*)",
+        "tests": [{ "line": "{tv} :: The.Great.Xmas.Show.S00E00.1080p.WEB.H264-TEST :: [1080p, web] :: https://milkie.cc/browse/xxxxxxxxxxxx" }]
+    }]);
+    rig.pair.live.held().history.insert(
+        "ipt.announce".to_owned(),
+        vec![
+            heard(
+                "IPT",
+                "{tv} :: A.Show.S01E01 :: [web] :: https://milkie.cc/browse/a",
+                "2026-12-13T20:31:08Z",
+            ),
+            heard("IPT", GARBLED, "2026-12-13T20:31:09Z"),
+        ],
+    );
+
+    same!(rig.autobrr.look().await, Ok(()));
+    assert_eq!(
+        rig.autobrr.unparsed().await.ok().map(|unread| unread.lines),
+        Some(1)
+    );
 }
 
 #[tokio::test]
@@ -631,6 +619,7 @@ async fn a_look_holds_the_live_instance_at_info_whatever_its_configuration_said(
 fn a_channel_is_named_in_a_path_without_its_hash_and_escaped() {
     assert_eq!(channel_in_path("#ipt.announce"), "ipt.announce");
     assert_eq!(channel_in_path("#a b/c"), "a%20b%2Fc");
+    assert_eq!(channel_in_path("#~Tracer~"), "~Tracer~");
 }
 
 #[tokio::test]
@@ -658,48 +647,6 @@ async fn grabs_are_counted_across_every_page_of_the_release_log_the_window_reach
         .filter(|(_, path, _)| path.starts_with("/api/release?"))
         .count();
     assert_eq!(pages, 2);
-    assert!(rig.autobrr.last_matched().await.is_ok());
-    let asked_since = rig
-        .pair
-        .live
-        .asked()
-        .iter()
-        .filter(|(_, path, _)| path.starts_with("/api/release?"))
-        .count();
-    assert_eq!(asked_since, pages + 1);
-}
-
-#[tokio::test]
-async fn no_line_is_last_matched_where_nothing_matched_its_tracker_is_unknown_or_its_line_is_gone()
-{
-    let rig = Rig::new(&[]);
-    rig.pair.live.held().releases.clear();
-    same!(rig.autobrr.last_matched().await, Ok(None));
-    let mut unknown = released(
-        3,
-        FILM_RELEASE,
-        "films",
-        1,
-        "PUSH_APPROVED",
-        "2026-12-13T20:31:09Z",
-    );
-    unknown["indexer"] = json!({ "name": "Elsewhere", "identifier": "elsewhere" });
-    rig.pair.live.held().releases = vec![unknown];
-    rig.pair.live.held().history.insert(
-        "ipt.announce".to_owned(),
-        vec![heard("IPT", FILM, "2026-12-13T20:31:08Z")],
-    );
-    same!(rig.autobrr.last_matched().await, Ok(None));
-    rig.pair.live.held().history.clear();
-    rig.pair.live.held().releases = vec![released(
-        1,
-        "A Film No Channel Kept",
-        "films",
-        1,
-        "PUSH_APPROVED",
-        &written(super::instant::now()),
-    )];
-    same!(rig.autobrr.last_matched().await, Ok(None));
 }
 
 #[tokio::test]
@@ -797,3 +744,4 @@ async fn a_tracker_key_for_a_setting_or_network_autobrr_does_not_hold_is_refused
 }
 
 mod destinations;
+mod testing_line;
