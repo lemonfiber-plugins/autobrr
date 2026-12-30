@@ -1,0 +1,15 @@
+{
+  "recorded_from": "ghcr.io/autobrr/autobrr@sha256:f2349a4f6065a77123495195e1b6f4055817488f846b0515a749c5d2d5ead0a4",
+  "note": "A dry run of handing it the case's filter, on a tracker autobrr does not hold, so the adapter answers that it would refuse it, and writes nothing.",
+  "request": {"method": "POST", "path": "/lemonfiber/release.announce/v1/use_filters", "accept": "application/json"},
+  "response": {
+    "status": 200,
+    "headers": {"content-type": "application/json"},
+    "json": [
+      {
+        "came_to": {"state": "refused", "why": "autobrr holds no tracker named no-such-tracker"},
+        "id": "conformance"
+      }
+    ]
+  }
+}

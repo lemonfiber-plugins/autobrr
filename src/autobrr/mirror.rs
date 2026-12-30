@@ -202,7 +202,7 @@ pub fn new_filter(named: &str, enabled: bool, priority: i64) -> Map<String, Valu
 }
 
 /// Make the filter `new` in `decider`: its id there.
-async fn made(decider: &Api, new: Map<String, Value>) -> Result<i64, Failure> {
+pub(super) async fn made(decider: &Api, new: Map<String, Value>) -> Result<i64, Failure> {
     let made: Value = decider
         .ask(Method::Post, "/api/filters", &Value::Object(new))
         .await?;

@@ -9,12 +9,13 @@
 
 use std::collections::BTreeSet;
 
-use lemonfiber_ports::service::{AnnounceFilter, HeldBecause, HeldMatch};
+use lemonfiber_ports::service::{AnnounceFilter, Failure, HeldBecause, HeldMatch};
 
+use super::api::Api;
 use super::instant;
 use super::scrub::scrubbed;
 use super::window::{self, Window, COUNTED};
-use super::wire::{Downloader, Filter, Release};
+use super::wire::{Downloader, Filter, Release, Releases};
 
 /// The releases one page of the log is asked with.
 pub const PAGE: usize = 500;
@@ -49,6 +50,32 @@ pub fn reaches_back(releases: &[Release], filters: &[Filter], windows: &[Option<
         .iter()
         .all(|filter| releases.iter().any(|release| matched_by(release, filter)));
     windows_held && matched_held
+}
+
+/// The release log of `live`, newest first, as far back as `since`, in whole Unix seconds.
+///
+/// # Errors
+///
+/// [`Failure`] where it cannot be read whole that far back.
+pub(super) async fn since(live: &Api, since: i64) -> Result<Vec<Release>, Failure> {
+    let mut releases: Vec<Release> = Vec::new();
+    let mut cursor = 0;
+    loop {
+        let path = format!("/api/release?limit={PAGE}&cursor={cursor}");
+        let page: Releases = live.get(&path).await?;
+        let full = page.data.len() >= PAGE && page.next_cursor > 0;
+        let reached = page.data.last().is_some_and(|oldest| {
+            instant::seconds(&oldest.timestamp).is_some_and(|oldest| oldest < since)
+        });
+        releases.extend(page.data);
+        if !full || reached {
+            return Ok(releases);
+        }
+        if releases.len() >= MOST {
+            return Err(live.refused("its release log is too long to count a filter's grabs in"));
+        }
+        cursor = page.next_cursor;
+    }
 }
 
 /// Whether `filter` matched `release`.
@@ -118,6 +145,7 @@ pub fn filters(
                     .iter()
                     .filter(|release| matched_by(release, filter))
                     .find_map(|release| instant::instant(&release.timestamp)),
+                set: None,
             }
         })
         .collect()

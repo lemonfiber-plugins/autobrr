@@ -1,4 +1,4 @@
-#:schema https://raw.githubusercontent.com/lemonfiber/lemonfiber/b8a63db9b9ac1e9c879e5f42d8d6b343a4e36eda/contract/plugin-manifest.schema.json
+#:schema https://raw.githubusercontent.com/lemonfiber/lemonfiber/445bca2e57f26f9a1e724956148f016a229e6e30/contract/plugin-manifest.schema.json
 # autobrr, which the bundle offers and does not ship. The adapter this repository
 # builds speaks lemonfiber's release.announce contract in front of it: it reads what
 # autobrr watches and has done over its API, hands it the destinations lemonfiber
@@ -65,7 +65,7 @@ digest        = "sha256:e3a539ab2d6daec3013bc709e07cb5a2b26e8f2043799bdad0609ccd
 tag           = "main-87eea2731b21"
 criticality   = "enhancing"
 reaches       = ""
-asks_for      = "Nothing beyond this machine. It answers lemonfiber's release.announce contract in front of autobrr, beside it: it reads what autobrr watches and has done over its API, with a key it makes from the account lemonfiber minted, writes the destinations lemonfiber hands it and the operator's tracker keys into autobrr, and decides a replayed line on the decider beside it, which grabs nothing."
+asks_for      = "Nothing beyond this machine. It answers lemonfiber's release.announce contract in front of autobrr, beside it: it reads what autobrr watches and has done over its API, with a key it makes from the account lemonfiber minted, writes the destinations and the filters lemonfiber hands it and the operator's tracker keys into autobrr, says yes or no to each grab of those filters by their limit, and decides a replayed line on the decider beside it, which grabs nothing."
 config_path   = "/config"
 listens       = 8080
 speaks        = ["release.announce@1.1"]
@@ -74,7 +74,7 @@ fronts        = "autobrr"
 shares_config = "/autobrr"
 rehearsal     = { service = "autobrr-decider", at = "/decider" }
 user_mode     = "uid"
-upstream      = { username = { secret = "account-username" }, password = { secret = "account-password" }, decided_token = { secret = "decided-token" }, tracker_keys = { secret = "tracker-keys" } }
+upstream      = { username = { secret = "account-username" }, password = { secret = "account-password" }, decided_token = { secret = "decided-token" }, limit_token = { secret = "limit-token" }, tracker_keys = { secret = "tracker-keys" } }
 
 [[secret]]
 id     = "account-username"
@@ -93,6 +93,12 @@ id     = "decided-token"
 of     = "autobrr-adapter"
 minted = true
 why    = "The token in the address the decider calls back to for each filter that caught a replayed line, which the adapter hears only with it"
+
+[[secret]]
+id     = "limit-token"
+of     = "autobrr-adapter"
+minted = true
+why    = "The token in the address each filter lemonfiber makes in autobrr asks the adapter at before it grabs, which the adapter answers only with it"
 
 [[secret]]
 id  = "tracker-keys"
