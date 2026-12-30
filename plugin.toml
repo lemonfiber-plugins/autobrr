@@ -99,6 +99,24 @@ id  = "tracker-keys"
 of  = "autobrr-adapter"
 why = "Your trackers' announce keys and IRC accounts, one line each as <indexer>.<setting>=<value>, which the adapter writes into autobrr and never says back"
 
+[[ask]]
+service    = "autobrr"
+capability = "download.usenet"
+native     = ["sabnzbd", "nzbget"]
+each       = true
+
+[[ask]]
+service    = "autobrr"
+capability = "download.torrent"
+native     = ["qbittorrent", "transmission"]
+each       = true
+
+[[ask]]
+service    = "autobrr"
+capability = "library.curate"
+native     = "servarr"
+each       = true
+
 [[proof]]
 id      = "autobrr.answers"
 service = "autobrr"
