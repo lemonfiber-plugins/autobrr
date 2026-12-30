@@ -17,9 +17,11 @@ pub mod known;
 pub mod level;
 pub mod limits;
 pub mod log;
+pub mod making;
 pub mod mirror;
 pub mod released;
 pub mod replay;
+pub mod rules;
 pub mod scrub;
 pub mod token;
 pub mod window;
@@ -33,9 +35,10 @@ use lemonfiber_adapter_kit::shared::Shared;
 use lemonfiber_ports::http::{Http, Method};
 use lemonfiber_ports::random::Random;
 use lemonfiber_ports::service::{
-    AnnounceChannel, AnnounceChannelState, AnnounceDecision, AnnounceDestination,
+    AnnounceChannel, AnnounceChannelState, AnnounceChoices, AnnounceDecision, AnnounceDestination,
     AnnounceDestinations, AnnounceFilter, AnnounceReplay, AnnounceTested, AnnounceUnparsed,
-    Announcing, CredentialTaken, Failure, Handed, HeldMatch, TEST_FILTER,
+    Announcing, CredentialTaken, Failure, Handed, HandedFilters, HeldMatch, OriginalStanding,
+    OriginalSwitch, SettledFilter, TEST_FILTER,
 };
 use serde_json::{json, Value};
 use tokio::sync::Mutex;
@@ -48,7 +51,7 @@ use known::{Announced, Tracker};
 use log::Log;
 use mirror::{Mirror, Mirrored, Operator};
 use replay::Against;
-use wire::{Downloader, Filter, Indexer, Listed, Message, Network, Release, Releases};
+use wire::{Downloader, Filter, Indexer, Message, Network, Release, Releases};
 
 /// What a failure names the live instance.
 pub const LIVE: &str = "autobrr";
@@ -59,7 +62,7 @@ pub const DECIDER: &str = "autobrr-decider";
 /// The scopes the adapter's key on the live instance holds.
 pub const LIVE_SCOPES: &[&str] = &[
     "downloaders:write",
-    "filters:read",
+    "filters:write",
     "indexers:write",
     "irc:write",
     "releases:read",
@@ -88,7 +91,8 @@ pub struct Places {
 
 /// autobrr, and the decider beside it.
 pub struct Autobrr {
-    live: Api,
+    live: Arc<Api>,
+    limits: Arc<limits::Limits>,
     decider: Api,
     live_directory: Shared,
     log: Log,
@@ -128,17 +132,23 @@ impl Autobrr {
         key: String,
     ) -> Self {
         let decider_directory = Shared::at(&places.decider_directory);
+        let live = Arc::new(Api::new(
+            Instance {
+                at: places.live_at,
+                service: LIVE,
+                scopes: LIVE_SCOPES,
+                account: Account::Minted,
+            },
+            Arc::clone(http),
+            configuration,
+        ));
+        let matched = making::Matched {
+            live: Arc::clone(&live),
+            kept: Kept::in_directory(configuration),
+        };
         Self {
-            live: Api::new(
-                Instance {
-                    at: places.live_at,
-                    service: LIVE,
-                    scopes: LIVE_SCOPES,
-                    account: Account::Minted,
-                },
-                Arc::clone(http),
-                configuration,
-            ),
+            limits: Arc::new(limits::Limits::kept_in(configuration, Arc::new(matched))),
+            live,
             decider: Api::new(
                 Instance {
                     at: places.decider_at,
@@ -313,16 +323,6 @@ impl Autobrr {
             }
             cursor = page.next_cursor;
         }
-    }
-
-    /// Each filter the live instance holds, whole, beside what the adapter reads of it.
-    async fn live_filters(&self) -> Result<Vec<Filter>, Failure> {
-        let listed: Vec<Listed> = self.live.get("/api/filters").await?;
-        let mut filters = Vec::with_capacity(listed.len());
-        for one in listed {
-            filters.push(self.live.get(&format!("/api/filters/{}", one.id)).await?);
-        }
-        Ok(filters)
     }
 
     /// Where the decider calls back, with the token it proves itself with.
@@ -588,15 +588,7 @@ impl Announcing for Autobrr {
     }
 
     async fn filters(&self) -> Result<Vec<AnnounceFilter>, Failure> {
-        let filters = self.live_filters().await?;
-        let now = instant::now();
-        let windows: Vec<_> = filters
-            .iter()
-            .map(|filter| window::of(filter, now, 0))
-            .collect();
-        let releases = self.releases_for(&filters, &windows).await?;
-        let downloaders = self.downloaders().await?;
-        Ok(released::filters(&filters, &releases, &downloaders, now))
+        self.filters_read().await
     }
 
     async fn held(&self) -> Result<Vec<HeldMatch>, Failure> {
@@ -726,6 +718,18 @@ impl Announcing for Autobrr {
             .collect();
         self.keep(&kept).await?;
         Ok(Handed::Changed)
+    }
+
+    async fn choices(&self) -> Result<AnnounceChoices, Failure> {
+        self.what_a_filter_is_made_of().await
+    }
+
+    async fn use_filters(&self, given: &HandedFilters) -> Result<Vec<SettledFilter>, Failure> {
+        self.filters_held(given).await
+    }
+
+    async fn switch_original(&self, given: &OriginalSwitch) -> Result<OriginalStanding, Failure> {
+        self.original_switched(given).await
     }
 }
 

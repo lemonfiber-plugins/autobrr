@@ -43,6 +43,12 @@ const CURATORS: [(&str, &str); 4] = [
     ("books", "READARR"),
 ];
 
+/// Whether autobrr's download client of `kind` is a curator, which follows what it is sent.
+#[must_use]
+pub fn curates(kind: &str) -> bool {
+    CURATORS.iter().any(|(_, curator)| *curator == kind)
+}
+
 /// The kinds autobrr reads its host apart from its port.
 const HOST_APART: [&str; 2] = ["QBITTORRENT", "TRANSMISSION"];
 

@@ -1,0 +1,10 @@
+{
+  "recorded_from": "ghcr.io/autobrr/autobrr@sha256:f2349a4f6065a77123495195e1b6f4055817488f846b0515a749c5d2d5ead0a4",
+  "note": "autobrr gives no filter the id asked about, so there is none to switch.",
+  "request": {"method": "POST", "path": "/lemonfiber/release.announce/v1/switch_original", "accept": "application/json"},
+  "response": {
+    "status": 200,
+    "headers": {"content-type": "application/json"},
+    "json": {"enabled": false, "there": false}
+  }
+}

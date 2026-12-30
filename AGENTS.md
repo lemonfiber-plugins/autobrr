@@ -12,7 +12,8 @@
 autobrr as a first-party lemonfiber plugin: `plugin.toml` and the adapter that speaks
 the `release.announce@1` contract in front of autobrr. What autobrr watches, what each
 filter has done and what it holds are read from autobrr's API; the destinations
-lemonfiber gives are written as autobrr's download clients; and a replayed line is
+lemonfiber gives are written as autobrr's download clients, and the filters it gives as
+autobrr's filters, each asking the adapter before a grab; and a replayed line is
 decided by a second autobrr beside it, the decider, which grabs nothing. The adapter is
 the Rust crate at the root, built on `lemonfiber-adapter-kit` from the core at the
 commit `Cargo.toml` pins, into the image the `Dockerfile` builds. `release.yml`
@@ -86,7 +87,16 @@ its source there. The adapter reports each of these and implements none of them.
   (`H2-R12`).
 - **A cap is never breached.** A filter at its download cap rejects the match
   (`internal/domain/filter.go:453`), and the adapter answers the filter `capped`
-  (`H2-R7`).
+  (`H2-R7`). autobrr counts before it notes the grab it is about to make, so a burst of
+  matches can pass its own count.
+- **The cap of a filter lemonfiber made holds exactly** (`ARCH-R1090`). Each asks the adapter
+  before a grab and grabs nothing without its yes, an adapter that does not answer included.
+  A place is kept before the yes, and given back only where autobrr's log says the
+  destination turned the release down.
+- **A filter the adapter did not make is never written** (`ARCH-R1085`), but for its on and
+  off, by its id, on the core's word. What a filter lemonfiber made may hold is what
+  `src/autobrr/rules.rs` writes, and `tests/pinned/filters.py` proves both on the pinned
+  autobrr.
 - **A tracker's refusal is not retried.** A tracker answering a torrent's download with
   401 or 403, or with a status autobrr does not expect, is not asked for it again
   (`internal/domain/release.go:994`, `:1008`) (`H2-R8`).

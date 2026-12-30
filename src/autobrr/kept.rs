@@ -1,6 +1,6 @@
 //! What the adapter keeps, owner-only, in its own configuration directory: a digest of
 //! each destination and of the tracker keys it last wrote, which autobrr answers
-//! redacted.
+//! redacted, and which of autobrr's filters it made.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -23,6 +23,9 @@ pub struct Held {
     /// The digest of the tracker keys written, and the indexers they were written into.
     #[serde(default)]
     pub keys: String,
+    /// Each filter the adapter made, by the id the core gave it.
+    #[serde(default)]
+    pub filters: BTreeMap<String, super::making::Made>,
 }
 
 /// Where it is kept.

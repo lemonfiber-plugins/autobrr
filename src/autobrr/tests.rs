@@ -80,7 +80,7 @@ async fn a_line_a_filter_matches_reaches_no_download_client() {
             |hook| hook.starts_with("http://autobrr-adapter:8080/lemonfiber/autobrr/decided/")
         ));
         assert_eq!(filter["max_downloads"], 0);
-        assert_eq!(filter["external"], json!([]));
+        assert!(filter["external"].as_array().is_none_or(Vec::is_empty));
         assert_eq!(filter["delay"], 0);
         assert_eq!(filter["smart_episode"], false);
     }

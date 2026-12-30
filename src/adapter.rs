@@ -8,7 +8,7 @@ use lemonfiber_adapter_kit::{Kit, Readiness};
 use lemonfiber_contract::adapter::{About, Release};
 use lemonfiber_contract::capabilities::release;
 
-use crate::autobrr::{decided, Autobrr, Places};
+use crate::autobrr::{decided, limits, Autobrr, Places};
 
 /// Where autobrr's configuration directory is, in the adapter's container, which the
 /// adapter shares.
@@ -77,10 +77,15 @@ pub fn kit(key: String, autobrr: Arc<Autobrr>) -> Kit {
         .serving(release::announce::served(autobrr))
 }
 
-/// Every route: the contract under `key`, and the calls back `autobrr` hears.
+/// Every route: the contract under `key`, the calls back `autobrr` hears, and the one a
+/// filter lemonfiber made asks on before a grab.
 pub fn router(key: String, autobrr: Arc<Autobrr>) -> Router {
     let heard = autobrr.decided();
-    kit(key, autobrr).router().merge(decided::router(heard))
+    let caps = autobrr.limits();
+    kit(key, autobrr)
+        .router()
+        .merge(decided::router(heard))
+        .merge(limits::router(caps))
 }
 
 #[cfg(test)]

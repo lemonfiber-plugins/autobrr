@@ -1,0 +1,16 @@
+{
+  "recorded_from": "ghcr.io/autobrr/autobrr@sha256:f2349a4f6065a77123495195e1b6f4055817488f846b0515a749c5d2d5ead0a4",
+  "note": "autobrr announces for no tracker and was handed no destination yet, so a filter can be made of neither; the rest is what its own screen offers.",
+  "request": {"method": "POST", "path": "/lemonfiber/release.announce/v1/choices", "accept": "application/json"},
+  "response": {
+    "status": 200,
+    "headers": {"content-type": "application/json"},
+    "json": {
+      "codecs": ["AV1", "AVC", "H.264", "H.265", "HEVC", "MPEG-2", "VC-1", "XviD", "x264", "x265"],
+      "destinations": [],
+      "resolutions": ["2160p", "1080p", "810p", "720p", "576p", "480p"],
+      "sources": ["AHDTV", "BD5", "BD9", "BDRip", "BDr", "BRRip", "BluRay", "CAM", "DVDR", "DVDRip", "DVDScr", "HDCAM", "HDDVD", "HDDVDRip", "HDTS", "HDTV", "Mixed", "SiteRip", "UHD.BluRay", "WEB", "WEB-DL", "WEBRip"],
+      "trackers": []
+    }
+  }
+}

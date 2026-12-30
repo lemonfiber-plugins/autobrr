@@ -44,6 +44,9 @@ impl lemonfiber_ports::random::Random for Exhausted {
 /// The token the decider calls back with.
 pub const TOKEN: &str = "fake-decided-token";
 
+/// The token a filter lemonfiber made asks the adapter with.
+pub const LIMIT_TOKEN: &str = "fake-limit-token";
+
 /// The operator's RSS key on `IPTorrents`, which no tracker key names.
 pub const RSSKEY: &str = "fake-operator-rsskey";
 
@@ -112,7 +115,8 @@ impl Drop for Directory {
 /// The upstream's credential as the core writes it into `directory`, with `parts` beside
 /// the account and the token.
 pub fn credential(directory: &Path, parts: &[(&str, &str)]) {
-    let mut written = json!({ "username": USERNAME, "password": PASSWORD, "decided_token": TOKEN });
+    let mut written = json!({ "username": USERNAME, "password": PASSWORD,
+        "decided_token": TOKEN, "limit_token": LIMIT_TOKEN });
     for (name, value) in parts {
         written[*name] = json!(value);
     }
@@ -136,6 +140,8 @@ pub struct State {
     pub history: BTreeMap<String, Vec<Value>>,
     pub refused_tests: BTreeMap<String, String>,
     pub refused_filter: Option<String>,
+    pub refused_writes: bool,
+    pub misheard: bool,
     pub next: i64,
     pub asked: Vec<(Method, String, Option<String>)>,
 }
@@ -300,9 +306,10 @@ impl Simulated {
             }
             (Method::Get, ["filters", id]) => found(&state.filters, id),
             (Method::Post | Method::Put, ["filters", ..])
-                if !super::mirror::LISTS
-                    .iter()
-                    .all(|list| body[*list].is_array()) =>
+                if segments.len() < 3
+                    && !super::mirror::LISTS
+                        .iter()
+                        .all(|list| body[*list].is_array()) =>
             {
                 text(
                     500,
@@ -321,8 +328,25 @@ impl Simulated {
                 kept["actions"] = json!([]);
                 made(&mut state, |state| &mut state.filters, kept)
             }
+            (Method::Put, ["filters", _]) if state.refused_writes => text(500, ""),
             (Method::Put, ["filters", id]) => {
+                let body = stored(&mut state, id, body);
                 replaced(&mut state, |state| &mut state.filters, id, &body)
+            }
+            (Method::Put, ["filters", id, "enabled"]) => {
+                for one in state.filters.iter_mut().filter(|one| is(one, id)) {
+                    one["enabled"] = body["enabled"].clone();
+                    one["updated_at"] = json!("2026-12-30T00:00:00Z");
+                }
+                text(204, "")
+            }
+            (Method::Delete, ["actions", id]) => {
+                for one in &mut state.filters {
+                    if let Some(actions) = one["actions"].as_array_mut() {
+                        actions.retain(|action| !is(action, id));
+                    }
+                }
+                text(204, "")
             }
             (Method::Delete, ["filters", id]) => {
                 removed(&mut state, |state| &mut state.filters, id)
@@ -506,7 +530,41 @@ fn listed(indexers: &[Value]) -> Value {
 
 fn found(held: &[Value], id: &str) -> Response {
     let one: Vec<Value> = held.iter().filter(|one| is(one, id)).cloned().collect();
+    if one.is_empty() {
+        return text(404, r#"{"message":"not found"}"#);
+    }
     text(200, &redacted(&one)[0].to_string())
+}
+
+/// `body` as autobrr stores it over the filter `id`: an action without an id is a new one, one
+/// it is not given stays, and a setting that says nothing is not answered.
+fn stored(state: &mut State, id: &str, mut body: Value) -> Value {
+    let before: Vec<Value> = state
+        .filters
+        .iter()
+        .filter(|one| is(one, id))
+        .flat_map(|one| one["actions"].as_array().cloned().unwrap_or_default())
+        .collect();
+    let mut actions = body["actions"].as_array().cloned().unwrap_or_default();
+    for action in &mut actions {
+        if action["id"].as_i64().is_none() {
+            action["id"] = json!(state.id());
+        }
+    }
+    let given: Vec<Option<i64>> = actions.iter().map(|action| action["id"].as_i64()).collect();
+    actions.extend(
+        before
+            .into_iter()
+            .filter(|one| !given.contains(&one["id"].as_i64())),
+    );
+    body["actions"] = Value::Array(actions);
+    if state.misheard {
+        body["external"] = json!([]);
+    }
+    if let Some(fields) = body.as_object_mut() {
+        fields.retain(|_, value| *value != json!([]) && *value != json!(""));
+    }
+    body
 }
 
 type Field = fn(&mut State) -> &mut Vec<Value>;

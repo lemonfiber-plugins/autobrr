@@ -12,7 +12,8 @@ use lemonfiber_adapter_kit::web::Web;
 use lemonfiber_contract::adapter::about_path;
 use lemonfiber_ports::http::Http;
 
-/// How often the adapter looks at what autobrr's channels were heard with.
+/// How often the adapter looks at what autobrr's channels were heard with, and at the filters
+/// lemonfiber made.
 const LOOK_EVERY: Duration = Duration::from_secs(30);
 
 /// The longest the adapter waits, as it stops, for its keys to be put away.
@@ -71,8 +72,10 @@ async fn look(autobrr: Arc<Autobrr>) {
     loop {
         every.tick().await;
         if autobrr.answers().await {
-            if let Err(why) = autobrr.look().await {
-                eprintln!("autobrr-adapter: {why}");
+            for came_to in [autobrr.look().await, autobrr.put_back().await] {
+                if let Err(why) = came_to {
+                    eprintln!("autobrr-adapter: {why}");
+                }
             }
         }
     }
