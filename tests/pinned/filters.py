@@ -10,7 +10,7 @@ import json, os, pathlib, secrets, subprocess, sys, tempfile, time, tomllib
 REPO, ADAPTER = pathlib.Path(sys.argv[1]), sys.argv[2]
 SERVICES = {s["id"]: s for s in tomllib.loads((REPO / "plugin.toml").read_text())["service"]}
 AUTOBRR = f"{SERVICES['autobrr']['image']}@{SERVICES['autobrr']['digest']}"
-PYTHON = "python:3.14-alpine"
+PYTHON = "python:3.14-alpine@sha256:9d944bbbe74e157fd2489f44c5217fdf29c5edde90a11f1a99626570ae0ce193"
 NET = "filters-pinned"
 ROOT = pathlib.Path(tempfile.mkdtemp(prefix="filters-pinned-"))
 LIVE, DECIDER, OWN, RADARR = (ROOT / one for one in ("live", "decider", "adapter", "radarr"))

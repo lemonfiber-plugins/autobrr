@@ -1,7 +1,8 @@
 # The adapter's image builds, runs as lemonfiber runs it (the operator's uid, the
 # key owner-only, read-only, no capabilities) and answers its own health check
-# under the plugin's key; run as its own user, it cannot read the key. Nothing is pushed: a signed
-# tag is the only thing that publishes (release.yml).
+# under the plugin's key; run as its own user, it cannot read the key. Beside the pinned autobrr it
+# holds the filters lemonfiber keeps, and exactly one of 20 matches at once under a cap of 1 is
+# grabbed. Nothing is pushed: a signed tag is the only thing that publishes (release.yml).
 name: adapter
 on: [pull_request]
 permissions:
@@ -55,3 +56,5 @@ jobs:
             echo "::error::the image started without being able to read the plugin's key as its own user"
             exit 1
           fi
+      - name: Holds the filters lemonfiber keeps in the pinned autobrr, and their caps exactly
+        run: python3 -I tests/pinned/filters.py "$PWD" autobrr-adapter:check
