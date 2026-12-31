@@ -5,8 +5,9 @@ use std::sync::Arc;
 
 use axum::Router;
 use lemonfiber_adapter_kit::{Kit, Readiness};
-use lemonfiber_contract::adapter::{About, Release};
+use lemonfiber_contract::adapter::{About, Release, Statement};
 use lemonfiber_contract::capabilities::release;
+use lemonfiber_contract::Spoken;
 
 use crate::autobrr::{decided, limits, Autobrr, Places};
 
@@ -44,24 +45,28 @@ pub fn places(upstream: &str) -> Places {
     }
 }
 
-/// The minor of its contract it answers up to, as its manifest declares it.
-pub const MINOR: u32 = 1;
+/// The minor of `release.announce` this adapter knows every operation and field up to.
+const RELEASE_ANNOUNCE_MINOR: u32 = 1;
 
-/// What this adapter says it is: the contract it speaks and the release it supports.
-#[must_use]
-pub fn about() -> About {
-    About {
-        speaks: vec![lemonfiber_contract::spoken_at(
-            release::announce::CAPABILITY,
-            release::announce::MAJOR,
-            MINOR,
-        )],
-        upstream: UPSTREAM.to_owned(),
+/// Each contract this adapter speaks, offering every operation of it.
+const SPEAKS: &[Spoken] = &[release::announce::speaking(RELEASE_ANNOUNCE_MINOR)];
+
+/// What this adapter states of itself: what it speaks and offers, and the release it supports.
+fn statement() -> Statement {
+    Statement {
+        speaks: SPEAKS,
+        upstream: UPSTREAM,
         releases: vec![Release {
             version: RELEASE.to_owned(),
             digest: DIGEST.to_owned(),
         }],
     }
+}
+
+/// What this adapter says it is.
+#[must_use]
+pub fn about() -> About {
+    statement().about()
 }
 
 /// The contract, served from `autobrr` under `key`, ready while autobrr answers.
@@ -72,7 +77,7 @@ pub fn kit(key: String, autobrr: Arc<Autobrr>) -> Kit {
         let asked = Arc::clone(&asked);
         Box::pin(async move { asked.answers().await })
     });
-    Kit::new(key, about())
+    Kit::new(key, statement())
         .ready_when(ready)
         .serving(release::announce::served(autobrr))
 }

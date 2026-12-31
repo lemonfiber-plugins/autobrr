@@ -1,10 +1,12 @@
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
+use lemonfiber_adapter_kit::testing::unborne;
 use lemonfiber_contract::adapter::{about_path, ready_path};
+use lemonfiber_fixtures::http::Fake;
 use tower::ServiceExt as _;
 
 use super::*;
-use crate::autobrr::testing::{Rig, KEY};
+use crate::autobrr::testing::{autobrr, Rig, KEY};
 
 #[test]
 fn it_speaks_release_announce_in_front_of_autobrr_at_its_pinned_release() {
@@ -13,6 +15,23 @@ fn it_speaks_release_announce_in_front_of_autobrr_at_its_pinned_release() {
     assert_eq!(about.speaks, vec!["release.announce@1.1".to_owned()]);
     assert_eq!(about.releases[0].version, RELEASE);
     assert!(DIGEST.starts_with("sha256:"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn it_answers_every_operation_it_says_it_offers_and_no_other() {
+    let mut rig = Rig::new(&[]);
+    rig.pair.http = Fake::silent();
+    let unanswered = autobrr(
+        &rig.pair,
+        &rig.configuration,
+        &rig.live_directory,
+        &rig.decider_directory,
+    );
+
+    assert_eq!(
+        unborne(&kit(KEY.to_owned(), unanswered), &[]).await,
+        Vec::<String>::new()
+    );
 }
 
 #[test]

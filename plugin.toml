@@ -1,4 +1,4 @@
-#:schema https://raw.githubusercontent.com/lemonfiber/lemonfiber/ee522435179ca08c926c575ec3ded6a487db2907/contract/plugin-manifest.schema.json
+#:schema https://raw.githubusercontent.com/lemonfiber/lemonfiber/8f16b700f5069e3d873679586f47e9a49bb16d94/contract/plugin-manifest.schema.json
 # autobrr, which the bundle offers and does not ship. The adapter this repository
 # builds speaks lemonfiber's release.announce contract in front of it: it reads what
 # autobrr watches and has done over its API, hands it the destinations lemonfiber
@@ -75,6 +75,22 @@ shares_config = "/autobrr"
 rehearsal     = { service = "autobrr-decider", at = "/decider" }
 user_mode     = "uid"
 upstream      = { username = { secret = "account-username" }, password = { secret = "account-password" }, decided_token = { secret = "decided-token" }, limit_token = { secret = "limit-token" }, tracker_keys = { secret = "tracker-keys" } }
+
+[service.offers."release.announce@1"]
+operations = [
+  "channels",
+  "choices",
+  "destinations",
+  "filters",
+  "held",
+  "reload",
+  "replay",
+  "switch_original",
+  "test_line",
+  "unparsed",
+  "use_destinations",
+  "use_filters",
+]
 
 [[secret]]
 id     = "account-username"
