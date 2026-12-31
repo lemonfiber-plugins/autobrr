@@ -215,6 +215,7 @@ impl Autobrr {
         let _keeping = self.keeping.lock().await;
         let with = self.with().await?;
         let mut kept = self.what_is_kept().await?;
+        self.recognised(&mut kept.filters).await?;
         for made in kept.filters.values_mut() {
             made.wanted = None;
         }
@@ -226,6 +227,24 @@ impl Autobrr {
         }
         self.keep(&kept).await?;
         self.settled(&with, true).await
+    }
+
+    /// Take into `made` each filter autobrr holds that asks the adapter before a grab and that is
+    /// not known there as made: one from before what the adapter keeps was put back or lost.
+    async fn recognised(&self, made: &mut BTreeMap<String, Made>) -> Result<(), Failure> {
+        let limits = format!("{}{}", self.reached_at, limits::PATH);
+        let listed: Vec<Listed> = self.live.get("/api/filters").await?;
+        for one in listed {
+            if made.values().any(|known| known.held == Some(one.id)) {
+                continue;
+            }
+            let whole = self.whole(one.id).await?.unwrap_or_default();
+            if let Some(id) = rules::asking_as(&whole, &limits).filter(|id| carried(id)) {
+                let known = made.entry(id.to_owned()).or_default();
+                known.held = known.held.or(Some(one.id));
+            }
+        }
+        Ok(())
     }
 
     /// What settling each of `filters` would come to, changing nothing.

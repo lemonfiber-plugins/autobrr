@@ -215,6 +215,44 @@ async fn a_filter_changed_or_removed_in_autobrrs_own_screen_is_put_back_and_that
     assert_eq!(handed(&rig, &[films()]).await, came_to(FilterSettled::Made));
 }
 
+/// What the adapter keeps is put back with it where an update of it is undone, and what autobrr
+/// holds is not.
+#[tokio::test]
+async fn a_filter_the_adapter_no_longer_knows_it_made_is_known_by_its_call_and_not_made_twice() {
+    let rig = rig().await;
+    assert_eq!(handed(&rig, &[films()]).await, came_to(FilterSettled::Made));
+    let forget = async || {
+        let mut kept = rig.autobrr.what_is_kept().await.unwrap_or_default();
+        kept.filters.clear();
+        rig.autobrr.keep(&kept).await
+    };
+    let count = || rig.pair.live.held().filters.len();
+    let made = count();
+
+    assert!(forget().await.is_ok());
+    assert_eq!(
+        handed(&rig, &[films()]).await,
+        came_to(FilterSettled::Unchanged)
+    );
+    assert_eq!(count(), made);
+
+    assert!(forget().await.is_ok());
+    by_hand(&rig, "mine", |one| {
+        one["external"][0]["webhook_host"] =
+            json!(format!("{REACHED_AT}{}/fake-older-token/a1", limits::PATH));
+    });
+    assert_eq!(
+        handed(&rig, &[films()]).await,
+        came_to(FilterSettled::PutBack)
+    );
+    assert_eq!(count(), made);
+
+    assert!(forget().await.is_ok());
+    assert_eq!(handed(&rig, &[]).await, came_to(FilterSettled::Removed));
+    assert!(held(&rig, "mine").is_none());
+    assert!(held(&rig, "films").is_some(), "one somebody made stays");
+}
+
 #[tokio::test]
 async fn a_filter_no_longer_given_is_removed_and_none_somebody_made_is() {
     let rig = rig().await;

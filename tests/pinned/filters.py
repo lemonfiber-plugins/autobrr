@@ -227,6 +227,17 @@ try:
     check("the count outlived the restart", announced("Alpha", 5) == [])
     check("and grabbing goes on", len(announced("Beta")) == 1)
 
+    run("docker", "stop", "-t", "20", "autobrr-adapter")
+    kept = json.loads((OWN / "kept.json").read_text())
+    check("the adapter kept which filters it made", sorted(kept.pop("filters", {})) == ["f1", "f2"])
+    (OWN / "kept.json").write_text(json.dumps(kept))
+    (OWN / "limits.json").unlink()
+    standing = len(live("GET", "/filters")[1])
+    run("docker", "start", "autobrr-adapter")
+    until("the adapter answers again", adapter_answers)
+    check("its record gone, it knows its filters by their call and makes none twice", handed(one, wide) == {"f1": "unchanged", "f2": "unchanged"} and len(live("GET", "/filters")[1]) == standing)
+    check("and the count is taken from autobrr's own log", announced("Alpha", 5) == [])
+
     refused, broken = rule("f3", "Gamma", 1), rule("f4", "Delta", 1)
     said = handed(one, wide, refused, broken)
     check("two more are made", said.get("f3") == said.get("f4") == "made", said)

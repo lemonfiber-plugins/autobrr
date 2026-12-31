@@ -211,6 +211,20 @@ fn asking(asks: &str) -> Value {
     })
 }
 
+/// What autobrr's `whole` asks the adapter as before a grab, beneath `limits`, whatever token it
+/// asks with; none where it does not ask the adapter.
+pub fn asking_as<'a>(whole: &'a Map<String, Value>, limits: &str) -> Option<&'a str> {
+    let calls = whole.get("external").and_then(Value::as_array)?;
+    calls.iter().find_map(|call| {
+        let asked = call.get("webhook_host").and_then(Value::as_str)?;
+        let (_token, id) = asked
+            .strip_prefix(limits)?
+            .strip_prefix('/')?
+            .split_once('/')?;
+        Some(id)
+    })
+}
+
 /// Whether `value` says nothing: what autobrr leaves out of an answer, or answers for a
 /// setting nobody made.
 fn empty(value: &Value) -> bool {
