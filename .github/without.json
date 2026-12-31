@@ -1,0 +1,142 @@
+[
+ [
+  "crates/lemonfiber-core/src/automations/filtering/checking.rs",
+  "made_from(other, &original.id).then(|| {",
+  "(made_from(other, &original.id) && other.name.is_empty()).then(|| {",
+  "lemonfiber-core",
+  "an_undo_that_would_leave_two_filters_made_from_one_original"
+ ],
+ [
+  "crates/lemonfiber-core/src/automations/filtering/checking.rs",
+  "if same(&rule.name, &other.name) {",
+  "if same(&rule.name, &other.name) && rule.name.is_empty() {",
+  "lemonfiber-core",
+  "an_undo_that_would_give_two_filters_one_name"
+ ],
+ [
+  "crates/lemonfiber-core/src/automations/filtering/store.rs",
+  "journalled(&journal, &made)",
+  "journalled(&journal, &made.iter().filter(|one| one.operation != \"undo\").cloned().collect::<Vec<_>>())",
+  "lemonfiber-core",
+  "an_undo_whose_run_ended_after_the_filter_was_put_back"
+ ],
+ [
+  "crates/lemonfiber-core/src/automations/filtering/store.rs",
+  ".chain(owed).collect()",
+  ".chain(owed.into_iter().take(0)).collect()",
+  "lemonfiber-core",
+  "a_change_the_journal_does_not_hold_yet_is_in_the_history"
+ ],
+ [
+  "crates/lemonfiber-core/src/automations/filtering/checking.rs",
+  ".normalize(&shown)",
+  ".normalize(&shown.replace('\\u{301}', \"\"))",
+  "lemonfiber-core",
+  "a_name_whose_letters_are_composed_another_way"
+ ],
+ [
+  "crates/lemonfiber-core/src/automations/filtering/store.rs",
+  "let _hold = held(&at).map_err(|failure| Box::new(failure.problem()))?;",
+  "drop(held(&at).map_err(|failure| Box::new(failure.problem()))?);",
+  "lemonfiber-core",
+  "a_caller_changing_a_filter_waits_for_the_one_changing_it"
+ ],
+ [
+  "crates/lemonfiber-core/src/automations/filtering/handing.rs",
+  ".filter(|one| one.may_work())",
+  "",
+  "lemonfiber-core",
+  "a_copy_is_not_handed_over_until_the_watcher_answered"
+ ],
+ [
+  "crates/lemonfiber-core/src/automations/filtering/handing.rs",
+  "kept.leaving().iter().filter(|one| one.gone)",
+  "kept.leaving().iter()",
+  "lemonfiber-core",
+  "an_undone_take_over_switches_the_original_on_only_once"
+ ],
+ [
+  "crates/lemonfiber-core/src/automations/filtering/store.rs",
+  "let back = one.back.as_ref().is_some_and(|back| back.was_on);",
+  "let back = one.back.is_some();",
+  "lemonfiber-core",
+  "an_original_that_was_off_stays_off"
+ ],
+ [
+  "crates/lemonfiber-core/src/automations/filtering/store.rs",
+  "original: original.map(|_| SwitchedOff::Awaited),",
+  "original: original.map(|_| SwitchedOff::Owed),",
+  "lemonfiber-core",
+  "a_copy_an_undo_brings_back_waits"
+ ],
+ [
+  "crates/lemonfiber-core/src/automations/filtering/undoing.rs",
+  "if change.operation == OPERATION => made.original.as_ref()",
+  "if !change.operation.is_empty() => made.original.as_ref()",
+  "lemonfiber-core",
+  "removing_a_copy_leaves_its_original_off_and_so_does"
+ ],
+ [
+  "crates/lemonfiber-core/src/automations/filtering.rs",
+  "original.was_on |= filters.to_be_on_again(&seen.id);",
+  "original.was_on |= false;",
+  "lemonfiber-core",
+  "an_original_taken_over_again_before_it_was_on_again"
+ ],
+ [
+  "crates/lemonfiber-core/src/automations/filtering/handing.rs",
+  "if let Some(turn) = Hold::tried(&at) {",
+  "if let Some(turn) = Hold::tried(&at.with_extension(asked.elapsed().as_nanos().to_string())) {",
+  "lemonfiber-core",
+  "a_hand_over_waits_for_the_one_before_it"
+ ],
+ [
+  "crates/lemonfiber-core/src/automations/filtering/store.rs",
+  "if was.handed_over() {",
+  "if !was.revision.is_empty() {",
+  "lemonfiber-core",
+  "a_filter_changed_in_the_watcher_is_put_back_and_says_when"
+ ],
+ [
+  "crates/lemonfiber-core/src/automations/filtering/undoing.rs",
+  "&& checking::held_as(&rule.name, holds, original)",
+  "&& holds.is_empty() && original.is_some()",
+  "lemonfiber-core",
+  "an_undo_that_would_name_a_filter_like_one_made"
+ ],
+ [
+  "crates/lemonfiber-core/src/automations/announcing/keeping.rs",
+  "    if !reached(filler) {\n        return Err(",
+  "    if false && !reached(filler) {\n        return Err(",
+  "lemonfiber-core",
+  "a_plugin_that_makes_no_filters_yet_is_named"
+ ],
+ [
+  "crates/lemonfiber-core/src/app/recover/journal.rs",
+  "    let _hold = holding(path)?;\n    let held = journal_at(path)?;",
+  "    let held = journal_at(path)?;",
+  "lemonfiber-core",
+  "what_was_watched_is_not_taken_out_of_a_journal_that_cannot_be_held"
+ ],
+ [
+  "crates/lemonfiber-core/src/automations/announcing.rs",
+  "        unread,\n",
+  "        unread: unread.into_iter().filter(|_| false).collect(),\n",
+  "lemonfiber-core",
+  "what_the_watcher_does_not_answer_is_said_and_not_shown_as_nothing"
+ ],
+ [
+  "crates/lemonfiber-core/src/automations/crossseeding.rs",
+  "        unread: read.unread,\n",
+  "        unread: read.unread.into_iter().filter(|_| false).collect(),\n",
+  "lemonfiber-core",
+  "what_the_tool_does_not_answer_is_said_and_not_shown_as_nothing"
+ ],
+ [
+  "crates/lemonfiber-core/src/automations/announcing/proving.rs",
+  "CredentialTaken::Refused { why } if !one.left =>",
+  "CredentialTaken::Refused { why } if !one.left || one.left =>",
+  "lemonfiber-core",
+  "a_destination_left_in_the_watcher_does_not_stand_in_the_way_of_the_proof"
+ ]
+]
