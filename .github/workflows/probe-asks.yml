@@ -1,0 +1,56 @@
+name: probe-asks
+on:
+  push:
+    branches: [probe/asks]
+permissions:
+  contents: read
+jobs:
+  download-torrent:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: lemonfiber/lemonfiber
+          ref: 263085e7cad23fdfeac9ef213c3856585ae40a2d
+          persist-credentials: false
+          submodules: recursive
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: .probe
+          persist-credentials: false
+      - name: Where the substitute is pinned
+        id: pinned
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import tomllib
+          arms = tomllib.load(open("substitutes.toml", "rb"))["substitute"]
+          print("revision=" + next(one["revision"] for one in arms if one["arm"] == "download-torrent"))
+          PY
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: lemonfiber-plugins/transmission
+          ref: ${{ steps.pinned.outputs.revision }}
+          path: .substitute
+          persist-credentials: false
+      - name: The catalogue with the three manifests asking
+        run: python3 .probe/.github/retree.py cross-seed=e81d7174dbd5ede8c0c1ccc59d7ae5ae15d3e2ba unpackerr=029e842348e0193b6611d49b6780000db47aff72 autobrr=2079e5a615d9e4dd316c9e4e9075df72849b8a05 && rm -rf .probe && git -C assets/plugins diff --stat
+      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable
+        with:
+          components: clippy, rustfmt
+      - name: Built before it is timed
+        run: cargo test -p lemonfiber --test substitutes --no-run
+      - name: The arm
+        env:
+          SUBSTITUTE_ARM: download-torrent
+          SUBSTITUTE_TREE: ${{ github.workspace }}/.substitute
+        run: cargo test -p lemonfiber --test substitutes -- --nocapture
+      - name: What every container said, anything token-like withheld
+        if: failure()
+        env:
+          WITHHELD: 's/((?i:key|token|secret|password)\W{0,3}[=:]\W{0,3})\S+/$1<withheld>/g; s/(?=[\w+\/]*[\d+])[\w+\/]{20,}={0,2}/<withheld>/g'
+        run: |
+          for one in $(docker ps -aq); do
+            docker inspect --format '== {{.Name}}' "$one"
+            docker logs --tail 80 "$one" 2>&1 | perl -pe "$WITHHELD" || true
+          done
