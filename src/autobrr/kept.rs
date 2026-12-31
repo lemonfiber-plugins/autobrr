@@ -2,7 +2,7 @@
 //! each destination and of the tracker keys it last wrote, which autobrr answers
 //! redacted, and which of autobrr's filters it made.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use lemonfiber_adapter_kit::shared::{Shared, SharedName, Unshared};
@@ -20,6 +20,12 @@ pub struct Held {
     /// The digest of each destination written, by its name.
     #[serde(default)]
     pub destinations: BTreeMap<String, String>,
+    /// Those of them autobrr held before they were handed over, taken over as they were the same.
+    #[serde(default)]
+    pub taken: BTreeSet<String>,
+    /// Each one taken over that lemonfiber delivers to no more, left in autobrr.
+    #[serde(default)]
+    pub left: BTreeSet<String>,
     /// The digest of the tracker keys written, and the indexers they were written into.
     #[serde(default)]
     pub keys: String,

@@ -7,12 +7,14 @@
 //! destination is unchanged only where autobrr holds it as written and its digest is the
 //! one kept.
 //!
-//! Those kept are the destinations lemonfiber added, by the name it gave them, and the
-//! only ones it replaces or removes: a download client the operator added in autobrr is
-//! never touched, and one holding a name lemonfiber is asked to give is refused rather
-//! than written over.
+//! Those kept are the destinations lemonfiber hands autobrr, by the name it gave them. A
+//! download client of such a name that the adapter did not add is taken over where it is the
+//! only one, is switched on, and its kind, address, port and account are the ones handed: what
+//! is handed is written over it and nothing else, and it stays where lemonfiber lets go of it. Any other
+//! one of that name is refused rather than written over, and one of another name is never
+//! touched.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use lemonfiber_ports::service::{AnnounceTarget, Credential};
 use serde_json::Value;
@@ -150,65 +152,125 @@ pub fn holds_as_written(held: &Downloader, written: &Downloader) -> bool {
         && held.enabled == written.enabled
 }
 
+/// Whether autobrr's `held`, which the adapter did not add, is the client `written` names: of
+/// its kind, at its address and port, under its account.
+#[must_use]
+pub fn is_the_one(held: &Downloader, written: &Downloader) -> bool {
+    held.kind == written.kind
+        && (&held.host, held.tls) == (&written.host, written.tls)
+        && held.port == written.port
+        && held.username == written.username
+}
+
 /// What the adapter does to hand autobrr the destinations it is given.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Plan {
     /// Each destination written over the one of its name, by that one's id.
     pub replaced: Vec<(i64, Downloader)>,
+    /// Each destination written over one that was taken over, by that one's id, leaving
+    /// everything else of it.
+    pub taken: Vec<(i64, Downloader)>,
     /// Each destination autobrr holds none of its name for.
     pub added: Vec<Downloader>,
     /// Each destination autobrr holds that the core no longer gives, by id.
     pub removed: Vec<i64>,
+    /// Each destination the core no longer gives that is left where it is, by name: one taken
+    /// over, or one another client shares its name with.
+    pub left: BTreeSet<String>,
 }
 
 impl Plan {
     /// Whether it changes nothing.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.replaced.is_empty() && self.added.is_empty() && self.removed.is_empty()
+        *self == Self::default()
     }
 }
 
 /// What handing `written` to an autobrr holding `held` takes, where `kept` holds the
-/// digest of each destination lemonfiber added, by its name, and `key` keys them.
+/// digest of each destination handed over, by its name, `taken` those of them taken over, and
+/// `key` keys the digests.
 ///
 /// # Errors
 ///
-/// Which download client the operator added holds a name lemonfiber is asked to give.
+/// Each name lemonfiber is asked to give that a download client it did not add and cannot take
+/// over holds.
 pub fn plan(
     held: &[Downloader],
     written: &[Downloader],
-    kept: &BTreeMap<String, String>,
+    (kept, taken): (&BTreeMap<String, String>, &BTreeSet<String>),
     key: &str,
 ) -> Result<Plan, String> {
     let mut plan = Plan::default();
+    let mut refused = Vec::new();
     for one in written {
-        match held.iter().find(|held| held.name == one.name) {
-            Some(_) if !kept.contains_key(&one.name) => {
-                return Err(format!(
-                    "autobrr holds a download client named {} that lemonfiber did not add; rename it in autobrr",
-                    one.name
-                ));
-            }
-            Some(held) => {
-                let same =
-                    holds_as_written(held, one) && kept.get(&one.name) == Some(&digest(key, one));
-                if !same {
-                    if let Some(id) = held.id {
-                        plan.replaced.push((id, one.clone()));
-                    }
+        let named: Vec<&Downloader> = held.iter().filter(|held| held.name == one.name).collect();
+        match (kept.get(&one.name), named.as_slice()) {
+            (_, []) => plan.added.push(one.clone()),
+            (Some(digested), [held, ..]) => {
+                if !holds_as_written(held, one) || *digested != digest(key, one) {
+                    let over = if taken.contains(&one.name) {
+                        &mut plan.taken
+                    } else {
+                        &mut plan.replaced
+                    };
+                    over.extend(held.id.map(|id| (id, one.clone())));
                 }
             }
-            None => plan.added.push(one.clone()),
+            (None, [held]) if is_the_one(held, one) && !held.enabled => refused.push(format!(
+                "autobrr holds the download client {} that lemonfiber hands it, and it is switched off; switch it on, or rename it so that lemonfiber makes its own",
+                one.name
+            )),
+            (None, [held]) if is_the_one(held, one) => {
+                plan.taken.extend(held.id.map(|id| (id, one.clone())));
+            }
+            (None, [_]) => refused.push(format!(
+                "autobrr holds a download client named {} that lemonfiber did not add; rename it in autobrr",
+                one.name
+            )),
+            (None, more) => refused.push(format!(
+                "autobrr holds {} download clients named {} that lemonfiber did not add; rename them in autobrr",
+                more.len(),
+                one.name
+            )),
         }
     }
-    plan.removed = held
-        .iter()
-        .filter(|held| kept.contains_key(&held.name))
-        .filter(|held| !written.iter().any(|one| one.name == held.name))
-        .filter_map(|held| held.id)
-        .collect();
+    if !refused.is_empty() {
+        return Err(refused.join("; "));
+    }
+    let let_go =
+        |name: &str| kept.contains_key(name) && !written.iter().any(|one| one.name == name);
+    for one in held.iter().filter(|one| let_go(&one.name)) {
+        let shared = held.iter().filter(|other| other.name == one.name).count() > 1;
+        if shared || taken.contains(&one.name) {
+            plan.left.insert(one.name.clone());
+        } else {
+            plan.removed.extend(one.id);
+        }
+    }
     Ok(plan)
+}
+
+/// `written` over `held`, one autobrr held before, as autobrr answered it: everything else of it
+/// as it was, each secret autobrr answers redacted among it, which autobrr then keeps.
+#[must_use]
+pub fn written_over(held: &Value, written: &Downloader) -> Value {
+    let mut over = held.clone();
+    let handed = serde_json::to_value(written).unwrap_or_default();
+    let settings = handed.get("settings").cloned().unwrap_or_default();
+    lay(&mut over, &handed);
+    if let Some(within) = over.get_mut("settings") {
+        lay(within, &settings);
+    }
+    over
+}
+
+/// Each value `handed` holds laid into `over`, but the settings, which hold more.
+fn lay(over: &mut Value, handed: &Value) {
+    if let (Some(over), Some(handed)) = (over.as_object_mut(), handed.as_object()) {
+        let handed = handed.iter().filter(|(name, _)| *name != "settings");
+        over.extend(handed.map(|(name, value)| (name.clone(), value.clone())));
+    }
 }
 
 /// `written` as autobrr stores it, with `id` where it replaces one.

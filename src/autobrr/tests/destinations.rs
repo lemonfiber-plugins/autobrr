@@ -117,11 +117,58 @@ async fn a_download_client_the_operator_added_survives_destinations_that_do_not_
     assert_eq!(rig.pair.live.held().downloaders.len(), 1);
 }
 
+/// The client the operator added themselves, as lemonfiber would hand it.
+fn operators_own(dry_run: bool, password: String) -> AnnounceDestinations {
+    let mut given = qbittorrent(dry_run, password);
+    given.destinations[0].name = "qbit".to_owned();
+    given
+}
+
+#[tokio::test]
+async fn a_client_the_operator_added_that_is_the_same_is_taken_over_and_stays_once_let_go_of() {
+    let rig = Rig::new(&[]);
+    rig.pair.live.held().downloaders[0]["tls_skip_verify"] = true.into();
+    let client = || rig.pair.live.held().downloaders[0].clone();
+    let before = client();
+    let changed = || Ok::<_, Failure>(Handed::Changed);
+    let unchanged = || Ok::<_, Failure>(Handed::Unchanged);
+
+    let rehearsed = operators_own(true, a_password('k'));
+    same!(rig.autobrr.use_destinations(&rehearsed).await, changed());
+    assert_eq!(client(), before);
+    let given = operators_own(false, a_password('k'));
+    same!(rig.autobrr.use_destinations(&given).await, changed());
+    assert_eq!(client()["password"], a_password('k'));
+    assert_eq!(client()["tls_skip_verify"], true);
+    assert_eq!(client()["id"], before["id"]);
+    assert_eq!(rig.pair.live.held().downloaders.len(), 1);
+    same!(rig.autobrr.use_destinations(&given).await, unchanged());
+
+    let given = operators_own(false, a_password('p'));
+    same!(rig.autobrr.use_destinations(&given).await, changed());
+    assert_eq!(client()["password"], a_password('p'));
+    assert_eq!(client()["tls_skip_verify"], true);
+
+    let none = AnnounceDestinations {
+        dry_run: false,
+        destinations: Vec::new(),
+    };
+    same!(rig.autobrr.use_destinations(&none).await, changed());
+    same!(rig.autobrr.use_destinations(&none).await, unchanged());
+    assert_eq!(client()["name"], "qbit");
+    let left = rig.autobrr.destinations().await.unwrap_or_default();
+    assert!(matches!(left.as_slice(), [one] if one.name == "qbit" && one.left));
+
+    same!(rig.autobrr.use_destinations(&given).await, changed());
+    let again = rig.autobrr.destinations().await.unwrap_or_default();
+    assert!(matches!(again.as_slice(), [one] if !one.left));
+}
+
 #[tokio::test]
 async fn a_destination_named_as_one_the_operator_added_is_refused_and_theirs_kept() {
     let rig = Rig::new(&[]);
-    let mut given = qbittorrent(false, a_password('k'));
-    given.destinations[0].name = "qbit".to_owned();
+    let given = operators_own(false, a_password('k'));
+    rig.pair.live.held().downloaders[0]["username"] = "somebody".into();
     let refused = rig.autobrr.use_destinations(&given).await;
     assert!(
         matches!(refused, Err(Failure::Refused { detail, .. }) if detail.contains("qbit that lemonfiber did not add"))

@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use lemonfiber_ports::service::{AnnounceTarget, Credential, Protocol};
 
@@ -93,7 +93,13 @@ fn a_destination_changes_where_autobrr_holds_it_otherwise_or_its_digest_differs(
     let mut kept = BTreeMap::new();
     kept.insert("dest".to_owned(), String::new());
     let planned = |held: &[Downloader], kept: &BTreeMap<String, String>, key: &str| {
-        plan(held, std::slice::from_ref(&written), kept, key).unwrap_or_default()
+        plan(
+            held,
+            std::slice::from_ref(&written),
+            (kept, &BTreeSet::new()),
+            key,
+        )
+        .unwrap_or_default()
     };
     assert_eq!(planned(&[held.clone()], &kept, "k").replaced.len(), 1);
     kept.insert("dest".to_owned(), digest("k", &written));
@@ -115,22 +121,133 @@ fn a_destination_changes_where_autobrr_holds_it_otherwise_or_its_digest_differs(
     assert_eq!((removed.added, removed.removed), (vec![written], vec![4]));
 }
 
-#[test]
-fn a_download_client_the_operator_added_is_never_replaced_or_removed() {
+/// What handing `written` over autobrr's `held` takes, nothing kept.
+fn unknown(held: &[Downloader], written: &[Downloader]) -> Result<Plan, String> {
+    plan(held, written, (&BTreeMap::new(), &BTreeSet::new()), "k")
+}
+
+/// A destination, and a client of its name autobrr held already that is the same.
+fn the_same() -> (Downloader, Downloader) {
     let written =
         downloader(&given("qbittorrent", None, account())).unwrap_or_else(|_| unreachable!());
     let mut operators = written.clone();
     operators.id = Some(9);
-    let refused = plan(
-        &[operators.clone()],
+    operators.password = "<redacted>".to_owned();
+    (written, operators)
+}
+
+#[test]
+fn a_client_autobrr_held_already_is_taken_over_only_where_all_four_are_the_ones_handed() {
+    let (written, operators) = the_same();
+    let taken = unknown(
+        std::slice::from_ref(&operators),
         std::slice::from_ref(&written),
-        &BTreeMap::new(),
-        "k",
     );
-    assert!(refused.is_err_and(|why| why.contains("named dest that lemonfiber did not add")));
-    operators.name = "operator's own".to_owned();
-    let planned = plan(&[operators], &[], &BTreeMap::new(), "k");
-    assert!(planned.is_ok_and(|planned| planned.is_empty()));
+    assert_eq!(
+        taken,
+        Ok(Plan {
+            taken: vec![(9, written.clone())],
+            ..Plan::default()
+        })
+    );
+
+    let differing: [fn(&mut Downloader); 5] = [
+        |one| one.kind = "TRANSMISSION".to_owned(),
+        |one| one.host = "http://elsewhere".to_owned(),
+        |one| one.tls = true,
+        |one| one.port += 1,
+        |one| one.username = "somebody".to_owned(),
+    ];
+    for (n, change) in differing.into_iter().enumerate() {
+        let mut other = operators.clone();
+        change(&mut other);
+        let refused = unknown(&[other], std::slice::from_ref(&written));
+        assert!(
+            refused.is_err_and(|why| why.contains("named dest that lemonfiber did not add")),
+            "case {n}"
+        );
+    }
+}
+
+#[test]
+fn a_client_that_is_the_same_and_switched_off_is_refused_with_the_two_ways_on() {
+    let (written, mut operators) = the_same();
+    operators.enabled = false;
+    let why = unknown(&[operators], &[written]).err().unwrap_or_default();
+    for said in [
+        "the download client dest",
+        "is switched off",
+        "switch it on, or rename it",
+    ] {
+        assert!(why.contains(said), "{said}: {why}");
+    }
+}
+
+#[test]
+fn two_clients_of_one_name_are_refused_and_every_name_refused_is_said() {
+    let (written, operators) = the_same();
+    let mut other = written.clone();
+    other.name = "other".to_owned();
+    let mut elsewhere = other.clone();
+    elsewhere.host = "http://elsewhere".to_owned();
+    let refused = unknown(
+        &[operators.clone(), operators, elsewhere],
+        &[written, other],
+    );
+    let why = refused.err().unwrap_or_default();
+    assert!(
+        why.contains("2 download clients named dest that lemonfiber did not add"),
+        "{why}"
+    );
+    assert!(
+        why.contains("a download client named other that lemonfiber did not add"),
+        "{why}"
+    );
+}
+
+#[test]
+fn a_client_taken_over_is_left_where_it_is_let_go_of_and_one_never_handed_is_not_touched() {
+    let (_, operators) = the_same();
+    let kept = BTreeMap::from([("dest".to_owned(), String::new())]);
+    let taken = BTreeSet::from(["dest".to_owned()]);
+    assert_eq!(
+        plan(std::slice::from_ref(&operators), &[], (&kept, &taken), "k"),
+        Ok(Plan {
+            left: BTreeSet::from(["dest".to_owned()]),
+            ..Plan::default()
+        })
+    );
+    assert_eq!(
+        plan(
+            &[operators.clone(), operators.clone()],
+            &[],
+            (&kept, &BTreeSet::new()),
+            "k"
+        ),
+        Ok(Plan {
+            left: BTreeSet::from(["dest".to_owned()]),
+            ..Plan::default()
+        }),
+        "which of two of one name is lemonfiber's is not known, so neither goes"
+    );
+    assert_eq!(unknown(&[operators], &[]), Ok(Plan::default()));
+}
+
+#[test]
+fn a_client_taken_over_keeps_everything_that_was_not_handed() {
+    let (written, _) = the_same();
+    let held = serde_json::json!({
+        "id": 9, "name": "dest", "type": "QBITTORRENT", "enabled": true,
+        "host": written.host, "port": written.port, "tls": false, "tls_skip_verify": true,
+        "username": written.username, "password": "<redacted>",
+        "settings": { "rules": { "enabled": true, "max_active_downloads": 3 },
+                      "auth": { "enabled": true, "password": "<redacted>" } }
+    });
+    let over = written_over(&held, &written);
+    assert_eq!(over["password"], serde_json::json!(written.password));
+    assert_eq!(over["id"], 9);
+    assert_eq!(over["tls_skip_verify"], true);
+    assert_eq!(over["settings"], held["settings"]);
 }
 
 #[test]

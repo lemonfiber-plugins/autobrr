@@ -510,6 +510,24 @@ impl Autobrr {
         self.live.get("/api/downloaders").await
     }
 
+    /// Write each of `taken` over the download client of its id, leaving everything else of it.
+    async fn written_over(&self, taken: &[(i64, Downloader)]) -> Result<(), Failure> {
+        if taken.is_empty() {
+            return Ok(());
+        }
+        let whole: Vec<Value> = self.live.get("/api/downloaders").await?;
+        let over = |(id, downloader): &(i64, Downloader)| {
+            let held = whole.iter().find(|one| one["id"] == *id)?;
+            Some(destinations::written_over(held, downloader))
+        };
+        for over in taken.iter().filter_map(over) {
+            self.live
+                .tell(Method::Put, "/api/downloaders", Some(&over))
+                .await?;
+        }
+        Ok(())
+    }
+
     /// Write the operator's tracker keys where they differ from those last written.
     async fn keys_written(&self, dry_run: bool) -> Result<bool, Failure> {
         let written = lemonfiber_adapter_kit::upstream_in(&self.configuration)
@@ -612,7 +630,8 @@ impl Announcing for Autobrr {
         let held = self.what_is_kept().await?;
         let mut answered = Vec::new();
         for downloader in self.downloaders().await? {
-            if !held.destinations.contains_key(&downloader.name) {
+            let left = held.left.contains(&downloader.name);
+            if !left && !held.destinations.contains_key(&downloader.name) {
                 continue;
             }
             let body = serde_json::to_value(&downloader).unwrap_or(Value::Null);
@@ -630,6 +649,7 @@ impl Announcing for Autobrr {
             answered.push(AnnounceDestination {
                 name: downloader.name,
                 credential,
+                left,
             });
         }
         Ok(answered)
@@ -668,8 +688,13 @@ impl Announcing for Autobrr {
         let held = self.downloaders().await?;
         let keys_changed = self.keys_written(given.dry_run).await?;
         let mut kept = self.what_is_kept().await?;
-        let plan = destinations::plan(&held, &written, &kept.destinations, &self.key)
-            .map_err(|why| self.live.refused(&why))?;
+        let plan = destinations::plan(
+            &held,
+            &written,
+            (&kept.destinations, &kept.taken),
+            &self.key,
+        )
+        .map_err(|why| self.live.refused(&why))?;
         if given.dry_run || plan.is_empty() {
             return Ok(if plan.is_empty() && !keys_changed {
                 Handed::Unchanged
@@ -681,8 +706,13 @@ impl Announcing for Autobrr {
             kept.destinations
                 .entry(downloader.name.clone())
                 .or_default();
+            kept.left.remove(&downloader.name);
+        }
+        for (_, downloader) in &plan.taken {
+            kept.taken.insert(downloader.name.clone());
         }
         self.keep(&kept).await?;
+        self.written_over(&plan.taken).await?;
         for (id, downloader) in &plan.replaced {
             self.live
                 .tell(
@@ -716,6 +746,12 @@ impl Announcing for Autobrr {
                 )
             })
             .collect();
+        kept.taken
+            .retain(|name| kept.destinations.contains_key(name));
+        for downloader in &plan.added {
+            kept.taken.remove(&downloader.name);
+        }
+        kept.left.extend(plan.left);
         self.keep(&kept).await?;
         Ok(Handed::Changed)
     }
