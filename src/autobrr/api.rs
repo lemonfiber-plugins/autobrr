@@ -44,6 +44,9 @@ const MADE_BYTES: usize = 32;
 /// The mode an account the adapter makes is kept with: the owner's alone.
 const MADE_MODE: u32 = 0o600;
 
+/// What autobrr answers of a key it no longer holds.
+const GONE: u16 = 404;
+
 /// The longest any one request to autobrr is waited for.
 const DEADLINE: Duration = Duration::from_secs(20);
 
@@ -231,6 +234,38 @@ impl Api {
         if let Some(key) = held.as_ref().filter(|key| Some(key.as_str()) != stale) {
             return Ok(key.clone());
         }
+        let session = self.signed_in().await?;
+        self.put_away(&session).await?;
+        let making = json!({ "name": KEY_NAME, "scopes": self.instance.scopes });
+        let answer = self
+            .sent(Method::Post, "/api/keys", session, Some(making.to_string()))
+            .await?;
+        if !answer.is_success() {
+            return Err(self.answered_with(&answer));
+        }
+        let made: Made = self.read(&answer)?;
+        *held = Some(made.key.clone());
+        Ok(made.key)
+    }
+
+    /// Put the key held away, or do nothing where none is held.
+    ///
+    /// # Errors
+    ///
+    /// [`Failure`] where it does not answer or refuses; the key is then put away the next
+    /// time one is made.
+    pub async fn leave(&self) -> Result<(), Failure> {
+        let mut held = self.key.lock().await;
+        if held.take().is_none() {
+            return Ok(());
+        }
+        let session = self.signed_in().await?;
+        self.put_away(&session).await
+    }
+
+    /// The headers of a session signed in with the account, onboarding it first where
+    /// autobrr has no user.
+    async fn signed_in(&self) -> Result<Vec<(String, String)>, Failure> {
         let (username, password) = self.account().await?;
         let account = json!({ "username": username, "password": password });
         let onboarding = self
@@ -262,17 +297,7 @@ impl Api {
         }
         let mut session = json_headers();
         session.push(("Cookie".to_owned(), cookies(&signed_in)));
-        self.put_away(&session).await?;
-        let making = json!({ "name": KEY_NAME, "scopes": self.instance.scopes });
-        let answer = self
-            .sent(Method::Post, "/api/keys", session, Some(making.to_string()))
-            .await?;
-        if !answer.is_success() {
-            return Err(self.answered_with(&answer));
-        }
-        let made: Made = self.read(&answer)?;
-        *held = Some(made.key.clone());
-        Ok(made.key)
+        Ok(session)
     }
 
     /// Put away every key named [`KEY_NAME`], signed in with `session`.
@@ -289,13 +314,17 @@ impl Api {
             .filter(|key| key.get("name").and_then(Value::as_str) == Some(KEY_NAME))
             .filter_map(|key| key.get("id").and_then(Value::as_i64))
         {
-            self.sent(
-                Method::Delete,
-                &format!("/api/keys/{id}"),
-                session.to_vec(),
-                None,
-            )
-            .await?;
+            let away = self
+                .sent(
+                    Method::Delete,
+                    &format!("/api/keys/{id}"),
+                    session.to_vec(),
+                    None,
+                )
+                .await?;
+            if !away.is_success() && away.status != GONE {
+                return Err(self.answered_with(&away));
+            }
         }
         Ok(())
     }

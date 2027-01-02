@@ -3,6 +3,7 @@
 //! operator's indexers and filters mirrored and decides a replayed line without grabbing.
 
 pub mod api;
+pub mod counted;
 pub mod decided;
 pub mod destinations;
 pub mod heard;
@@ -12,11 +13,13 @@ pub mod kept;
 pub mod keys;
 pub mod known;
 pub mod level;
+pub mod limits;
 pub mod log;
 pub mod mirror;
 pub mod released;
 pub mod replay;
 pub mod scrub;
+pub mod token;
 pub mod window;
 pub mod wire;
 
@@ -165,6 +168,16 @@ impl Autobrr {
     #[must_use]
     pub fn decided(&self) -> Arc<Decided> {
         Arc::clone(&self.decided)
+    }
+
+    /// Put the adapter's key on each autobrr away, as the adapter stops.
+    ///
+    /// # Errors
+    ///
+    /// [`Failure`] of the first that did not put it away, both having been asked.
+    pub async fn leave(&self) -> Result<(), Failure> {
+        let (live, decider) = tokio::join!(self.live.leave(), self.decider.leave());
+        live.and(decider)
     }
 
     /// Whether the live instance answers.
